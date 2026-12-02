@@ -66,15 +66,22 @@ func (m2mCredentials) Configure(ctx context.Context, cfg *config.Config) (creden
 		ClientSecret: cfg.ClientSecret,
 		AuthStyle:    oauth2.AuthStyleInHeader,
 		TokenURL:     endpoints.TokenEndpoint,
-		Scopes:       cfg.GetScopes(),
 	}
 	// Each call is a request to the token endpoint. ctx is the one the SDK configures
 	// credentials with, which carries its own client for token requests, so it is used
 	// for every renewal the way the SDK's strategy uses it: the context of whichever
 	// request happens to trigger a renewal is not what the renewal should die with.
-	fetch := auth.TokenSourceFn(func(context.Context) (*oauth2.Token, error) {
-		return tokenConfig.Token(ctx)
-	})
+	var fetch auth.TokenSourceFn
+	if len(cfg.Scopes) > 0 {
+		// Scopes the caller chose are asked for as they are.
+		fetch = func(context.Context) (*oauth2.Token, error) {
+			return withScopes(tokenConfig, cfg.Scopes).Token(ctx)
+		}
+	} else {
+		fetch = func(context.Context) (*oauth2.Token, error) {
+			return negotiatedToken(ctx, tokenConfig)
+		}
+	}
 	// The SDK's wrapper puts the cache in front, with the config's choice of
 	// background or blocking renewal (DisableAsyncTokenRefresh).
 	return config.NewTokenSourceStrategy(m2mCredentialsName, fetch).Configure(ctx, cfg)

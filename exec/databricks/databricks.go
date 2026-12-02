@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"net/http"
 
 	"github.com/databricks/databricks-sdk-go"
+	"github.com/databricks/databricks-sdk-go/config"
 	servicesql "github.com/databricks/databricks-sdk-go/service/sql"
 	_ "github.com/databricks/databricks-sql-go"
 	dbsql "github.com/databricks/databricks-sql-go"
-	"github.com/databricks/databricks-sql-go/auth/oauth/m2m"
 	"github.com/getsynq/dwhsupport/exec"
 	"github.com/getsynq/dwhsupport/exec/querycontext"
 	"github.com/getsynq/dwhsupport/exec/querystats"
@@ -22,8 +23,10 @@ type Auth interface {
 	Configure(config *databricks.Config)
 }
 
-var _ Auth = &TokenAuth{}
-var _ Auth = &OAuthM2mAuth{}
+var (
+	_ Auth = &TokenAuth{}
+	_ Auth = &OAuthM2mAuth{}
+)
 
 func NewTokenAuth(token string) *TokenAuth {
 	return &TokenAuth{Token: token}
@@ -77,7 +80,6 @@ func (e *DatabricksExecutor) Close() error {
 }
 
 func NewDatabricksExecutor(ctx context.Context, conf *DatabricksConf) (*DatabricksExecutor, error) {
-
 	databricksConfig := &databricks.Config{
 		Host: conf.WorkspaceUrl,
 	}
@@ -125,9 +127,8 @@ func NewDatabricksExecutor(ctx context.Context, conf *DatabricksConf) (*Databric
 			dbsql.WithUserAgentEntry("synq/1.0.0"),
 		)
 	case *OAuthM2mAuth:
-		authenticator := m2m.NewAuthenticator(t.ClientId, t.ClientSecret, odbcParams.Hostname)
 		connector, err = dbsql.NewConnector(
-			dbsql.WithAuthenticator(authenticator),
+			dbsql.WithAuthenticator(workspaceAuthenticator{config: client.Config}),
 			dbsql.WithHTTPPath(odbcParams.Path),
 			dbsql.WithServerHostname(odbcParams.Hostname),
 			dbsql.WithUserAgentEntry("synq/1.0.0"),
@@ -143,6 +144,18 @@ func NewDatabricksExecutor(ctx context.Context, conf *DatabricksConf) (*Databric
 	sqlClient := sqlx.NewDb(db, "databricks")
 
 	return &DatabricksExecutor{sqlClient: sqlClient}, nil
+}
+
+// workspaceAuthenticator authenticates the SQL driver's requests with the credentials
+// of the workspace client, so the driver uses the same token, with the scopes found
+// for the secret (negotiatedToken). The driver's own OAuth M2M authenticator always
+// adds all-apis to the scopes it asks for, which a secret with scopes is refused.
+type workspaceAuthenticator struct {
+	config *config.Config
+}
+
+func (a workspaceAuthenticator) Authenticate(r *http.Request) error {
+	return a.config.Authenticate(r)
 }
 
 // NewDatabricksExecutorOnDb runs statements over a connection the caller opened
