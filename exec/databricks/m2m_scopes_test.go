@@ -25,6 +25,10 @@ type scopedWorkspace struct {
 	// which has all-apis and can request any scope.
 	assigned []string
 
+	// failing holds scopes whose single-scope request fails with a 500, as a token
+	// endpoint that is down for a moment answers.
+	failing map[string]bool
+
 	mu        sync.Mutex
 	requested []string
 	tokens    map[string][]string
@@ -86,6 +90,13 @@ func (w *scopedWorkspace) issueToken(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	requested := strings.Fields(scope)
+	w.mu.Lock()
+	failing := len(requested) == 1 && w.failing[requested[0]]
+	w.mu.Unlock()
+	if failing {
+		writeJson(rw, http.StatusInternalServerError, map[string]any{"error": "server_error"})
+		return
+	}
 	var missing []string
 	for _, s := range requested {
 		if !slices.Contains(knownTestScopes, s) {
@@ -240,4 +251,28 @@ func TestSqlDriverUsesTheWorkspaceToken(t *testing.T) {
 	scopes := ws.tokens[token]
 	ws.mu.Unlock()
 	require.Equal(t, []string{"sql", "unity-catalog"}, scopes)
+}
+
+// TestM2mProbeFailureKeepsNoScopes covers a token endpoint that fails while the scopes
+// are probed. A failure that is not a refusal of the scope says nothing about the
+// secret, so the token request fails and no scopes are kept. Keeping the others would
+// leave the scope out of every renewal until the process restarts.
+func TestM2mProbeFailureKeepsNoScopes(t *testing.T) {
+	ws := newScopedWorkspace(t, []string{"sql", "unity-catalog"})
+	ws.failing = map[string]bool{"sql": true}
+	ctx := context.Background()
+
+	_, err := negotiatedToken(ctx, ws.tokenConfig(fakeClientSecret))
+	require.Error(t, err)
+
+	ws.mu.Lock()
+	ws.failing = nil
+	ws.mu.Unlock()
+	probed := len(ws.requestedScopes())
+
+	_, err = negotiatedToken(ctx, ws.tokenConfig(fakeClientSecret))
+	require.NoError(t, err)
+	requested := ws.requestedScopes()[probed:]
+	require.Equal(t, "all-apis", requested[0], "nothing was kept, so the scopes are found again")
+	require.Equal(t, "sql unity-catalog", requested[len(requested)-1])
 }
