@@ -78,7 +78,10 @@ func negotiatedToken(ctx context.Context, tokenConfig *clientcredentials.Config)
 		return nil, err
 	}
 
-	granted := grantedScopes(ctx, tokenConfig)
+	granted, probeErr := grantedScopes(ctx, tokenConfig)
+	if probeErr != nil {
+		return nil, errors.Wrap(probeErr, "failed to find the scopes of the secret")
+	}
 	if len(granted) == 0 {
 		return nil, errors.Wrapf(err, "the secret has none of the scopes %s", strings.Join(M2mScopes, ", "))
 	}
@@ -91,18 +94,25 @@ func negotiatedToken(ctx context.Context, tokenConfig *clientcredentials.Config)
 }
 
 // grantedScopes asks for a token with each scope of M2mScopes alone and returns the
-// scopes that were issued, in the order of M2mScopes. The requests go one at a time:
-// they run while the SDK configures the credentials, and its client for token requests
-// reads the config it is configuring, so concurrent requests race on it. This runs
-// once for a secret in a process.
-func grantedScopes(ctx context.Context, tokenConfig *clientcredentials.Config) []string {
+// scopes that were issued, in the order of M2mScopes. A scope is left out only if the
+// token endpoint refuses it. Any other failure says nothing about the secret, and is
+// returned, so that no scopes are kept from it.
+//
+// The requests go one at a time: they run while the SDK configures the credentials,
+// and its client for token requests reads the config it is configuring, so concurrent
+// requests race on it. This runs once for a secret in a process.
+func grantedScopes(ctx context.Context, tokenConfig *clientcredentials.Config) ([]string, error) {
 	var granted []string
 	for _, scope := range M2mScopes {
-		if _, err := withScopes(tokenConfig, []string{scope}).Token(ctx); err == nil {
+		_, err := withScopes(tokenConfig, []string{scope}).Token(ctx)
+		switch {
+		case err == nil:
 			granted = append(granted, scope)
+		case !isScopeRefusal(err):
+			return nil, err
 		}
 	}
-	return granted
+	return granted, nil
 }
 
 func withScopes(tokenConfig *clientcredentials.Config, scopes []string) *clientcredentials.Config {
