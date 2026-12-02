@@ -12,6 +12,8 @@ import (
 
 	"github.com/databricks/databricks-sdk-go"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
 )
 
 // scopedWorkspace is a workspace whose OAuth secret was generated with a set of scopes.
@@ -67,16 +69,16 @@ func (w *scopedWorkspace) serve(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w *scopedWorkspace) issueToken(rw http.ResponseWriter, r *http.Request) {
-	clientId, clientSecret, ok := r.BasicAuth()
-	if !ok || clientId != fakeClientId || clientSecret != fakeClientSecret {
-		writeJson(rw, http.StatusUnauthorized, map[string]any{"error": "invalid_client"})
-		return
-	}
 	_ = r.ParseForm()
 	scope := r.PostForm.Get("scope")
 	w.mu.Lock()
 	w.requested = append(w.requested, scope)
 	w.mu.Unlock()
+	clientId, clientSecret, ok := r.BasicAuth()
+	if !ok || clientId != fakeClientId || clientSecret != fakeClientSecret {
+		writeJson(rw, http.StatusUnauthorized, map[string]any{"error": "invalid_client"})
+		return
+	}
 	if scope == "" {
 		writeJson(rw, http.StatusBadRequest, map[string]any{
 			"error": "invalid_scope", "error_description": "Request must specify at least one valid scope",
@@ -139,7 +141,7 @@ func TestM2mWithScopedSecret(t *testing.T) {
 
 	_, err := client.CurrentUser.Me(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, "jobs sql unity-catalog", ws.requestedScopes()[len(ws.requestedScopes())-1])
+	require.Equal(t, "sql unity-catalog jobs", ws.requestedScopes()[len(ws.requestedScopes())-1])
 }
 
 // TestM2mWithUnscopedSecret pins that a secret with no scopes is asked for all-apis
@@ -151,4 +153,91 @@ func TestM2mWithUnscopedSecret(t *testing.T) {
 	_, err := client.CurrentUser.Me(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, []string{"all-apis"}, ws.requestedScopes())
+}
+
+func (w *scopedWorkspace) tokenConfig(secret string) *clientcredentials.Config {
+	return &clientcredentials.Config{
+		ClientID:     fakeClientId,
+		ClientSecret: secret,
+		AuthStyle:    oauth2.AuthStyleInHeader,
+		TokenURL:     w.server.URL + "/oidc/v1/token",
+	}
+}
+
+// TestM2mRenewalAsksForTheScopesFound pins that the scopes are found once for a
+// secret: a renewal, also from another client of the same secret, asks for them
+// directly and probes nothing.
+func TestM2mRenewalAsksForTheScopesFound(t *testing.T) {
+	ws := newScopedWorkspace(t, []string{"sql", "scim"})
+	ctx := context.Background()
+
+	_, err := negotiatedToken(ctx, ws.tokenConfig(fakeClientSecret))
+	require.NoError(t, err)
+	probed := len(ws.requestedScopes())
+	require.Equal(t, 1+len(M2mScopes)+1, probed, "all-apis, each scope alone, then the scopes found")
+
+	_, err = negotiatedToken(ctx, ws.tokenConfig(fakeClientSecret))
+	require.NoError(t, err)
+	require.Equal(t, []string{"sql scim"}, ws.requestedScopes()[probed:])
+}
+
+// TestM2mScopesAreFoundAgainWhenTheSecretChanges covers a secret whose scopes are not
+// the ones found: the renewal is refused, and the scopes are found again.
+func TestM2mScopesAreFoundAgainWhenTheSecretChanges(t *testing.T) {
+	ws := newScopedWorkspace(t, []string{"sql", "scim"})
+	ctx := context.Background()
+
+	_, err := negotiatedToken(ctx, ws.tokenConfig(fakeClientSecret))
+	require.NoError(t, err)
+
+	ws.mu.Lock()
+	ws.assigned = []string{"sql"}
+	ws.mu.Unlock()
+	probed := len(ws.requestedScopes())
+
+	_, err = negotiatedToken(ctx, ws.tokenConfig(fakeClientSecret))
+	require.NoError(t, err)
+	requested := ws.requestedScopes()[probed:]
+	require.Equal(t, "sql scim", requested[0], "the renewal asks for the scopes found")
+	require.Equal(t, "all-apis", requested[1], "and the refusal starts the search again")
+	require.Equal(t, "sql", requested[len(requested)-1])
+}
+
+// TestM2mWrongSecretProbesNothing pins that a refused client id and secret is returned
+// as it is: probing the scopes would only repeat the refusal.
+func TestM2mWrongSecretProbesNothing(t *testing.T) {
+	ws := newScopedWorkspace(t, []string{"sql"})
+
+	_, err := negotiatedToken(context.Background(), ws.tokenConfig("wrong-secret"))
+	require.Error(t, err)
+	require.True(t, IsAuthError(err))
+	require.Equal(t, []string{"all-apis"}, ws.requestedScopes())
+}
+
+// TestM2mSecretWithNoneOfTheScopes covers a secret with scopes the integration does not
+// use: there is no token to ask for, and the error names the scopes it needs.
+func TestM2mSecretWithNoneOfTheScopes(t *testing.T) {
+	ws := newScopedWorkspace(t, []string{"clusters"})
+
+	_, err := negotiatedToken(context.Background(), ws.tokenConfig(fakeClientSecret))
+	require.ErrorContains(t, err, "the secret has none of the scopes sql, unity-catalog")
+	require.ErrorContains(t, err, "not assigned to the client")
+}
+
+// TestSqlDriverUsesTheWorkspaceToken pins that the SQL driver is authenticated with
+// the token of the workspace client, with the scopes found for the secret. The
+// driver's own OAuth M2M authenticator adds all-apis, which a secret with scopes is
+// refused.
+func TestSqlDriverUsesTheWorkspaceToken(t *testing.T) {
+	ws := newScopedWorkspace(t, []string{"sql", "unity-catalog"})
+	client := ws.workspaceClient(t)
+
+	req := httptest.NewRequest(http.MethodPost, ws.server.URL+"/sql/1.0/warehouses/abc", nil)
+	require.NoError(t, workspaceAuthenticator{config: client.Config}.Authenticate(req))
+
+	token, _ := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	ws.mu.Lock()
+	scopes := ws.tokens[token]
+	ws.mu.Unlock()
+	require.Equal(t, []string{"sql", "unity-catalog"}, scopes)
 }
