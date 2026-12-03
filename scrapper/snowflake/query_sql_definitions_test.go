@@ -6,9 +6,12 @@ import (
 	"testing"
 
 	dwhexecsnowflake "github.com/getsynq/dwhsupport/exec/snowflake"
+	"github.com/getsynq/dwhsupport/logging"
 	"github.com/getsynq/dwhsupport/scrapper"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"github.com/sirupsen/logrus"
+	logrustest "github.com/sirupsen/logrus/hooks/test"
 	gosnowflake "github.com/snowflakedb/gosnowflake"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -737,6 +740,129 @@ func (s *QuerySqlDefinitionsSuite) TestParseCreateStatementsPerObjectKeysByTheNa
 			s.Require().NoError(err)
 			s.Equal([]string{c.key}, lo.Keys(perObject))
 		})
+	}
+}
+
+// Each kind of table GET_DDL writes is keyed by its name, whatever words come
+// between CREATE and TABLE. A kind that the parser did not know lost its
+// definition and its tags.
+func (s *QuerySqlDefinitionsSuite) TestParseCreateStatementsPerObjectKeysEveryKindOfTable() {
+	cases := []struct {
+		name string
+		ddl  string
+		key  string
+	}{
+		{
+			name: "an Iceberg table",
+			ddl: `create or replace ICEBERG TABLE MY_DB.MY_SCHEMA.EVENTS_ICE (
+	ID NUMBER(38,0)
+)
+ EXTERNAL_VOLUME = 'MY_VOLUME'
+ CATALOG = 'SNOWFLAKE'
+ BASE_LOCATION = 'events_ice/';`,
+			key: "MY_DB.MY_SCHEMA.EVENTS_ICE",
+		},
+		{
+			name: "an external table",
+			ddl: `create or replace external table MY_DB.MY_SCHEMA.EVENTS_EXT(
+	ID NUMBER(38,0) AS (VALUE:c1::NUMBER)
+) location=@MY_DB.MY_SCHEMA.MY_STAGE/events/ auto_refresh=false file_format=(TYPE=csv);`,
+			key: "MY_DB.MY_SCHEMA.EVENTS_EXT",
+		},
+		{
+			name: "an event table",
+			ddl:  `create or replace event table MY_DB.MY_SCHEMA.APP_EVENTS;`,
+			key:  "MY_DB.MY_SCHEMA.APP_EVENTS",
+		},
+		{
+			name: "an interactive table",
+			ddl: `create or replace interactive table MY_DB.MY_SCHEMA.ORDERS_FAST cluster by (ID)(
+	ID NUMBER(38,0)
+);`,
+			key: "MY_DB.MY_SCHEMA.ORDERS_FAST",
+		},
+		{
+			name: "a temporary table",
+			ddl: `create or replace temporary table MY_DB.MY_SCHEMA.SCRATCH (
+	ID NUMBER(38,0)
+);`,
+			key: "MY_DB.MY_SCHEMA.SCRATCH",
+		},
+		{
+			name: "a hybrid table",
+			ddl: `create or replace HYBRID TABLE MY_DB.MY_SCHEMA.PREFERENCES (
+	ID NUMBER(38,0) NOT NULL,
+	primary key (ID)
+);`,
+			key: "MY_DB.MY_SCHEMA.PREFERENCES",
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			perObject, err := ParseCreateStatementsPerObject(s.T().Context(), c.ddl)
+			s.Require().NoError(err)
+			s.Equal([]string{c.key}, lo.Keys(perObject))
+		})
+	}
+}
+
+// A schema's GET_DDL holds every object of the schema, not only the tables and
+// views. The other objects are skipped without a warning, as they are normal
+// content of a schema and not a parse failure.
+func (s *QuerySqlDefinitionsSuite) TestParseCreateStatementsPerObjectSkipsOtherObjectsQuietly() {
+	ddl := `create or replace schema ENTERPRISE;
+
+create or replace TABLE CUSTOMERS (
+	ID NUMBER(38,0)
+);
+create or replace masking policy MASK_EMAIL as (VAL VARCHAR)
+returns VARCHAR ->
+CASE
+        WHEN CURRENT_ROLE() IN ('ACCOUNTADMIN') THEN val
+        ELSE REGEXP_REPLACE(val, '.+@', '***@')
+    END
+;
+create or replace row access policy REGION_RAP as (REGION VARCHAR)
+returns BOOLEAN ->
+CURRENT_ROLE() = 'ACCOUNTADMIN' OR region = 'US'
+;
+CREATE OR REPLACE DATA METRIC FUNCTION "NEGATIVE_AMOUNT_COUNT"("ARG_T" TABLE(NUMBER(38,0)))
+RETURNS NUMBER(38,0)
+LANGUAGE SQL
+AS 'SELECT COUNT(*) FROM ARG_T WHERE ARG_C1 < 0';
+CREATE OR REPLACE AGGREGATE FUNCTION "MY_AGG"("X" NUMBER(38,0))
+RETURNS NUMBER(38,0)
+LANGUAGE PYTHON
+RUNTIME_VERSION = '3.11'
+HANDLER = 'MyAgg'
+AS '
+class MyAgg:
+    pass
+';
+CREATE OR REPLACE EXTERNAL FUNCTION "MY_EXT"("X" VARCHAR)
+RETURNS VARIANT
+API_INTEGRATION = "MY_API"
+AS 'https://example.com/fn';
+create or replace sequence PRODUCT_ID_SEQ start with 1 increment by 1 order;
+CREATE OR REPLACE FILE FORMAT CSV_FORMAT
+	SKIP_HEADER = 1
+;
+create or replace cortex search service MY_SEARCH on TEXT warehouse=COMPUTE_WH target_lag='1 day' as (SELECT TEXT FROM CUSTOMERS);
+create or replace alert MY_ALERT warehouse=COMPUTE_WH schedule='60 MINUTE' if (exists (SELECT 1)) then SELECT 1;
+create or replace authentication policy MY_AUTH_POLICY authentication_methods=('PASSWORD');
+create or replace view ACTIVE_CUSTOMERS(
+	ID
+) as SELECT ID FROM CUSTOMERS;
+`
+	logger, hook := logrustest.NewNullLogger()
+	logger.SetLevel(logrus.DebugLevel)
+	ctx := logging.WithLogger(s.T().Context(), logger)
+
+	perObject, err := ParseCreateStatementsPerObject(ctx, ddl)
+	s.Require().NoError(err)
+	s.ElementsMatch([]string{"CUSTOMERS", "ACTIVE_CUSTOMERS"}, lo.Keys(perObject))
+	for _, entry := range hook.AllEntries() {
+		s.Greater(entry.Level, logrus.WarnLevel, "unexpected warning: %s", entry.Message)
 	}
 }
 
