@@ -15,10 +15,19 @@ func (e *FabricScrapper) QueryDatabases(ctx context.Context) ([]*scrapper.Databa
 	if err != nil {
 		return nil, err
 	}
+	existing, err := e.existingDbs.Get()
+	if err != nil {
+		return nil, err
+	}
+
+	objectIds := make(map[string]*string, len(existing))
+	for _, db := range existing {
+		objectIds[db.Name] = db.ObjectId
+	}
 
 	out := make([]*scrapper.DatabaseRow, 0, len(databases))
 	for _, db := range databases {
-		out = append(out, &scrapper.DatabaseRow{Instance: e.conf.Host, Database: db})
+		out = append(out, &scrapper.DatabaseRow{Instance: e.conf.Host, Database: db, ObjectId: objectIds[db]})
 	}
 	return out, nil
 }

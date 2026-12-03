@@ -5,7 +5,8 @@
 -- can legitimately hold user tables.
 SELECT
     s.name                          AS [schema],
-    CAST(NULL AS VARCHAR(128))      AS schema_owner
+    CAST(NULL AS VARCHAR(128))      AS schema_owner,
+    CAST(s.schema_id AS VARCHAR(20)) AS object_id
 FROM
     {{DB}}.sys.schemas s
 WHERE

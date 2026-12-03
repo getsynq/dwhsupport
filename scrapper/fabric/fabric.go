@@ -47,7 +47,7 @@ var _ scrapper.Scrapper = &FabricScrapper{}
 type FabricScrapper struct {
 	conf        *FabricScrapperConf
 	executor    *dwhexecfabric.FabricExecutor
-	existingDbs lazy.Lazy[[]string]
+	existingDbs lazy.Lazy[[]*dbNameRow]
 	apiClient   lazy.Lazy[*dwhexecfabric.APIClient]
 	// deltaLog reads the Delta logs of the tables in OneLake: the last change
 	// of a table and its change history. It fails for a connection that cannot
@@ -57,9 +57,10 @@ type FabricScrapper struct {
 
 // listDatabasesSql lists the workspace databases visible to the connection. The
 // SQL endpoint is workspace-shared, so this returns every warehouse/lakehouse
-// the principal can see. database_id > 4 skips master/tempdb/model/msdb.
+// the principal can see. database_id > 4 skips master/tempdb/model/msdb. The
+// database_id is the object id QueryDatabases reports.
 const listDatabasesSql = `
-SELECT name FROM sys.databases
+SELECT name, CAST(database_id AS VARCHAR(20)) AS object_id FROM sys.databases
 WHERE database_id > 4 AND name NOT IN ('master', 'tempdb', 'model', 'msdb')
 ORDER BY name`
 
@@ -76,16 +77,8 @@ func newFabricScrapperWithExecutor(ctx context.Context, conf *FabricScrapperConf
 		conf:     conf,
 		executor: executor,
 	}
-	e.existingDbs = lazy.New(func() ([]string, error) {
-		rows, err := dwhexecfabric.NewQuerier[dbNameRow](executor).QueryMany(ctx, listDatabasesSql)
-		if err != nil {
-			return nil, err
-		}
-		names := make([]string, 0, len(rows))
-		for _, r := range rows {
-			names = append(names, r.Name)
-		}
-		return names, nil
+	e.existingDbs = lazy.New(func() ([]*dbNameRow, error) {
+		return dwhexecfabric.NewQuerier[dbNameRow](executor).QueryMany(ctx, listDatabasesSql)
 	})
 	e.apiClient = lazy.New(func() (*dwhexecfabric.APIClient, error) {
 		return dwhexecfabric.NewAPIClient(&conf.FabricConf)
@@ -109,13 +102,22 @@ func (e *FabricScrapper) GetApiClient() (*dwhexecfabric.APIClient, error) {
 }
 
 type dbNameRow struct {
-	Name string `db:"name"`
+	Name     string  `db:"name"`
+	ObjectId *string `db:"object_id"`
 }
 
 // GetExistingDbs returns the workspace databases visible to the connection,
 // cached after the first call.
 func (e *FabricScrapper) GetExistingDbs(ctx context.Context) ([]string, error) {
-	return e.existingDbs.Get()
+	rows, err := e.existingDbs.Get()
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(rows))
+	for _, r := range rows {
+		names = append(names, r.Name)
+	}
+	return names, nil
 }
 
 // effectiveScope merges the configured scope with any per-call scope injected
