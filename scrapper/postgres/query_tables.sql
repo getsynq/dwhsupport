@@ -8,6 +8,7 @@ select
         else 'BASE TABLE'
         end as table_type,
     tbl_desc.description as description,
+    tbl.oid::text as object_id,
     fdw.fdwname as foreign_wrapper,
     srv.srvname as foreign_server,
     (select option_value from pg_catalog.pg_options_to_table(srv.srvoptions) where option_name = 'host') as foreign_host,
