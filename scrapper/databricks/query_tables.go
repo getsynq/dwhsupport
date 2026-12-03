@@ -28,6 +28,7 @@ func (e *DatabricksScrapper) QueryTables(ctx context.Context, opts ...scrapper.Q
 					Description: lo.EmptyableToPtr(tableInfo.Comment),
 					Owner:       lo.EmptyableToPtr(tableInfo.Owner),
 					CreatedAt:   epochMillisToTime(tableInfo.CreatedAt),
+					ObjectId:    lo.EmptyableToPtr(tableInfo.TableId),
 				})
 			}
 			return nil
