@@ -8,7 +8,8 @@ SELECT
     END                             AS table_type,
     ep.value                        AS description,
     CASE WHEN o.type = 'V' THEN 1 ELSE 0 END AS is_view,
-    CASE WHEN o.type = 'U' THEN 1 ELSE 0 END AS is_table
+    CASE WHEN o.type = 'U' THEN 1 ELSE 0 END AS is_table,
+    CAST(o.object_id AS NVARCHAR(20)) AS object_id
 FROM
     sys.objects o
     INNER JOIN sys.schemas s

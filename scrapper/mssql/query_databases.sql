@@ -1,6 +1,7 @@
 SELECT
     d.name                              AS [database],
-    sp.name                             AS database_owner
+    sp.name                             AS database_owner,
+    CAST(d.database_id AS NVARCHAR(20)) AS object_id
 FROM
     sys.databases d
     LEFT JOIN sys.server_principals sp
