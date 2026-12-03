@@ -1,7 +1,8 @@
 SELECT
     DB_NAME()                       AS [database],
     s.name                          AS [schema],
-    dp.name                         AS schema_owner
+    dp.name                         AS schema_owner,
+    CAST(s.schema_id AS NVARCHAR(20)) AS object_id
 FROM
     sys.schemas s
     LEFT JOIN sys.database_principals dp

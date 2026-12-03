@@ -10,7 +10,8 @@ SELECT
     CASE
         WHEN o.OBJECT_TYPE = 'TABLE' THEN 1
         ELSE 0
-    END                         AS "is_table"
+    END                         AS "is_table",
+    TO_CHAR(o.OBJECT_ID)        AS "object_id"
 FROM
     ALL_OBJECTS o
     LEFT JOIN ALL_TAB_COMMENTS tc

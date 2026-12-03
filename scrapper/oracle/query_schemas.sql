@@ -1,6 +1,7 @@
 SELECT
     USERNAME                    AS "schema",
-    USERNAME                    AS "schema_owner"
+    USERNAME                    AS "schema_owner",
+    TO_CHAR(USER_ID)            AS "object_id"
 FROM
     ALL_USERS
 WHERE

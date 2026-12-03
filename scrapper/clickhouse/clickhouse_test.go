@@ -12,6 +12,7 @@ import (
 	"github.com/getsynq/dwhsupport/scrapper/scope"
 	scrapperstdsql "github.com/getsynq/dwhsupport/scrapper/stdsql"
 	"github.com/getsynq/dwhsupport/testenv"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -97,14 +98,31 @@ func (s *LocalClickHouseScrapperSuite) TestQueryTables() {
 			switch table.Table {
 			case "test_clickhouse_scrapper":
 				foundTable = true
+				s.NotEmpty(lo.FromPtr(table.ObjectId), "a table in an Atomic database reports its uuid")
 			case "test_clickhouse_scrapper_view":
 				foundView = true
+				s.NotEmpty(lo.FromPtr(table.ObjectId), "a view in an Atomic database reports its uuid")
 			}
 		}
 	}
 
 	s.True(foundTable, "Should find test_clickhouse_scrapper table")
 	s.True(foundView, "Should find test_clickhouse_scrapper_view view")
+}
+
+func (s *LocalClickHouseScrapperSuite) TestQuerySchemas() {
+	schemas, err := s.clickhouseScrapper.QuerySchemas(s.ctx)
+	s.Require().NoError(err)
+
+	var foundSchema bool
+	for _, schema := range schemas {
+		s.NotEqual("00000000-0000-0000-0000-000000000000", lo.FromPtr(schema.ObjectId), "an all-zero uuid is reported as nil")
+		if schema.Schema == s.databaseName {
+			foundSchema = true
+			s.NotEmpty(lo.FromPtr(schema.ObjectId), "an Atomic database reports its uuid")
+		}
+	}
+	s.True(foundSchema, "Should find the %s database as a schema", s.databaseName)
 }
 
 func (s *LocalClickHouseScrapperSuite) TestQueryCatalog() {
@@ -115,6 +133,7 @@ func (s *LocalClickHouseScrapperSuite) TestQueryCatalog() {
 	// Find columns from our test table
 	var foundIdColumn, foundNameColumn, foundBigNumberColumn, foundHugeNumberColumn bool
 	for _, col := range catalog {
+		s.Nil(col.ObjectId, "ClickHouse has no id of its own for a column")
 		if col.Database == s.databaseName && col.Table == "test_clickhouse_scrapper" {
 			switch col.Column {
 			case "id":

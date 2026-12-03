@@ -91,7 +91,10 @@ select distinct tbl.database_name                  as database,
                 NVL2(tbl.remarks, tbl.remarks, '') as description,
                 -- an external table is owned by whoever owns its external schema
                 btrim(coalesce(owner.usename, ext_owner.usename)::text) as owner,
-                pci.relcreationtime                as created_at
+                pci.relcreationtime                as created_at,
+                -- pg_class holds only the connected database's tables and views: a table of
+                -- another database or a datashare has no oid, nor has an external table
+                case when tbl.database_name = current_database() then pgc.oid::text end as object_id
 from svv_all_tables tbl
          left join pg_namespace pns
                    on tbl.table_type <> 'EXTERNAL TABLE' and pns.nspname = tbl.schema_name

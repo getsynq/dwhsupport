@@ -20,6 +20,7 @@ func (e *DatabricksScrapper) QuerySchemas(ctx context.Context) ([]*scrapper.Sche
 				Schema:      schemaInfo.Name,
 				Description: lo.EmptyableToPtr(schemaInfo.Comment),
 				SchemaOwner: lo.EmptyableToPtr(schemaInfo.Owner),
+				ObjectId:    lo.EmptyableToPtr(schemaInfo.SchemaId),
 			})
 		}
 		return nil

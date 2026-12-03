@@ -424,6 +424,8 @@ type DbDesc struct {
 	Owner   string `db:"owner"   json:"owner"`
 	Comment string `db:"comment" json:"comment"`
 	Kind    string `db:"kind"    json:"kind"`
+	// Id is the database's id, which only ACCOUNT_USAGE reports: empty from SHOW DATABASES.
+	Id string `db:"id" json:"id,omitempty"`
 }
 
 func (d *DbDesc) String() string {

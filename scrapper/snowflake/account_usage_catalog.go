@@ -32,7 +32,8 @@ SELECT database_name AS "name",
        '' AS "origin",
        NVL(database_owner, '') AS "owner",
        NVL(comment, '') AS "comment",
-       NVL(type, '') AS "kind"
+       NVL(type, '') AS "kind",
+       TO_VARCHAR(database_id) AS "id"
 FROM %s.ACCOUNT_USAGE.DATABASES
 WHERE deleted IS NULL
 QUALIFY ROW_NUMBER() OVER (PARTITION BY database_name ORDER BY created DESC) = 1
@@ -42,7 +43,8 @@ var accountUsageSchemasQuery = `
 SELECT s.catalog_name AS "database",
        s.schema_name AS "schema",
        NVL(s.comment, '') AS "description",
-       s.schema_owner AS "schema_owner"
+       s.schema_owner AS "schema_owner",
+       TO_VARCHAR(s.schema_id) AS "object_id"
 FROM %[1]s.ACCOUNT_USAGE.SCHEMATA AS s
 WHERE s.deleted IS NULL
   AND s.catalog_name IN (%[2]s)
@@ -60,7 +62,8 @@ SELECT t.table_catalog AS "database",
        (t.table_type = 'VIEW' OR t.table_type = 'MATERIALIZED VIEW') AS "is_view",
        t.table_type = 'BASE TABLE' AS "is_table",
        t.table_owner AS "owner",
-       t.created AS "created_at"
+       t.created AS "created_at",
+       TO_VARCHAR(t.table_id) AS "object_id"
 FROM %[1]s.ACCOUNT_USAGE.TABLES AS t
 WHERE t.deleted IS NULL
   AND t.table_catalog IN (%[2]s)
@@ -83,6 +86,7 @@ SELECT CURRENT_ORGANIZATION_NAME() || '-' || CURRENT_ACCOUNT() AS "instance",
        c.is_nullable = 'YES' AS "is_nullable",
        c.comment AS "comment",
        c.ordinal_position AS "position",
+       TO_VARCHAR(c.column_id) AS "object_id",
        t.table_id AS "table_id",
        t.created AS "table_created"
 FROM %[1]s.ACCOUNT_USAGE.COLUMNS AS c

@@ -14,6 +14,7 @@ import (
 	"github.com/getsynq/dwhsupport/scrapper/scrappertest"
 	"github.com/getsynq/dwhsupport/sqldialect"
 	"github.com/getsynq/dwhsupport/testenv"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -71,11 +72,22 @@ func (s *MSSQLScrapperSuite) TestQueryDatabases() {
 
 	var found bool
 	for _, db := range databases {
+		s.Regexp(`^[0-9]+$`, lo.FromPtr(db.ObjectId), "database %s should have its database_id", db.Database)
 		if db.Database == s.databaseName {
 			found = true
 		}
 	}
 	s.True(found, "Should find %s database", s.databaseName)
+}
+
+func (s *MSSQLScrapperSuite) TestQuerySchemas() {
+	schemas, err := s.scrapper.QuerySchemas(s.ctx)
+	s.Require().NoError(err)
+	s.NotEmpty(schemas, "Should return schemas")
+
+	for _, schema := range schemas {
+		s.Regexp(`^[0-9]+$`, lo.FromPtr(schema.ObjectId), "schema %s should have its schema_id", schema.Schema)
+	}
 }
 
 func (s *MSSQLScrapperSuite) TestQueryTables() {
@@ -87,6 +99,7 @@ func (s *MSSQLScrapperSuite) TestQueryTables() {
 	var foundCustomers, foundCustomerRegions bool
 	for _, t := range tables {
 		s.Equal(s.databaseName, t.Database)
+		s.Regexp(`^[0-9]+$`, lo.FromPtr(t.ObjectId), "%s.%s should have its object_id", t.Schema, t.Table)
 
 		switch {
 		case t.Schema == "schema_a" && t.Table == "products":
@@ -129,6 +142,7 @@ func (s *MSSQLScrapperSuite) TestQueryCatalog() {
 	var foundIdComment, foundNameComment, foundTableComment bool
 	for _, col := range catalog {
 		s.Equal(s.databaseName, col.Database)
+		s.Nil(col.ObjectId, "a column_id is unique only within its table, so it is no column id")
 
 		if col.Schema == "schema_a" && col.Table == "products" {
 			switch col.Column {

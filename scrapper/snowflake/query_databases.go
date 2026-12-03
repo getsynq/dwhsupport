@@ -24,6 +24,7 @@ func (e *SnowflakeScrapper) QueryDatabases(ctx context.Context) ([]*scrapper.Dat
 			Description:   lo.EmptyableToPtr(db.Comment),
 			DatabaseType:  lo.EmptyableToPtr(db.Kind),
 			DatabaseOwner: lo.EmptyableToPtr(db.Origin),
+			ObjectId:      lo.EmptyableToPtr(db.Id),
 		})
 	}
 	return scope.FilterDatabaseRows(res, scope.GetScope(ctx)), nil

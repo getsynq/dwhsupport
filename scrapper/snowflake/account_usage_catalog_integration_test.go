@@ -18,6 +18,8 @@ import (
 // the same catalog: as the dwhtesting user from INFORMATION_SCHEMA, and with
 // CatalogFromAccountUsage as SNOWFLAKE_CATALOG_USER with SNOWFLAKE_CATALOG_ROLE,
 // a role with IMPORTED PRIVILEGES on SNOWFLAKE and no grant on the database.
+// Only ACCOUNT_USAGE reports the object ids, so they are checked and then left
+// out of the comparison.
 // ACCOUNT_USAGE lags behind by up to three hours, so an object created or
 // altered in that time is left out of the comparison, and so are streams,
 // which only SHOW STREAMS lists.
@@ -124,7 +126,12 @@ func (s *AccountUsageIntegrationSuite) TestSchemas() {
 	s.Require().NoError(err)
 	key := func(r *scrapper.SchemaRow) string { return r.Database + "." + r.Schema }
 	s.NotEmpty(actual)
-	s.Equal(settled(s, expected, key, key), settled(s, actual, key, key))
+	actualRows := settled(s, actual, key, key)
+	for k, row := range actualRows {
+		s.NotNil(row.ObjectId, k)
+		row.ObjectId = nil
+	}
+	s.Equal(settled(s, expected, key, key), actualRows)
 }
 
 func (s *AccountUsageIntegrationSuite) TestTables() {
@@ -135,7 +142,12 @@ func (s *AccountUsageIntegrationSuite) TestTables() {
 	s.Require().NoError(err)
 	key := func(r *scrapper.TableRow) string { return tableKey(r.Database, r.Schema, r.Table) }
 	s.NotEmpty(actual)
-	s.Equal(settled(s, expected, key, key), settled(s, actual, key, key))
+	actualRows := settled(s, actual, key, key)
+	for k, row := range actualRows {
+		s.NotNil(row.ObjectId, k)
+		row.ObjectId = nil
+	}
+	s.Equal(settled(s, expected, key, key), actualRows)
 }
 
 func (s *AccountUsageIntegrationSuite) TestCatalog() {
@@ -147,7 +159,12 @@ func (s *AccountUsageIntegrationSuite) TestCatalog() {
 	table := func(r *scrapper.CatalogColumnRow) string { return tableKey(r.Database, r.Schema, r.Table) }
 	key := func(r *scrapper.CatalogColumnRow) string { return table(r) + "." + r.Column }
 	s.NotEmpty(actual)
-	s.Equal(settled(s, expected, table, key), settled(s, actual, table, key))
+	actualRows := settled(s, actual, table, key)
+	for k, row := range actualRows {
+		s.NotNil(row.ObjectId, k)
+		row.ObjectId = nil
+	}
+	s.Equal(settled(s, expected, table, key), actualRows)
 }
 
 func (s *AccountUsageIntegrationSuite) TestTableMetrics() {

@@ -70,6 +70,7 @@ func (s *OracleScrapperSuite) TestQueryDatabases() {
 
 	var foundA, foundB bool
 	for _, db := range databases {
+		s.Nilf(db.ObjectId, "a database row is a user, its id is reported on the schema: %s", db.Database)
 		if db.Database == "SYNQ_A" {
 			foundA = true
 		}
@@ -81,6 +82,20 @@ func (s *OracleScrapperSuite) TestQueryDatabases() {
 	s.True(foundB, "Should find SYNQ_B user/schema")
 }
 
+func (s *OracleScrapperSuite) TestQuerySchemas() {
+	schemas, err := s.scrapper.QuerySchemas(s.ctx)
+	s.Require().NoError(err)
+
+	var foundA bool
+	for _, schema := range schemas {
+		s.NotEmptyf(lo.FromPtr(schema.ObjectId), "a schema reports the USER_ID of its user: %s", schema.Schema)
+		if schema.Schema == "SYNQ_A" {
+			foundA = true
+		}
+	}
+	s.True(foundA, "Should find SYNQ_A schema")
+}
+
 func (s *OracleScrapperSuite) TestQueryTables() {
 	tables, err := s.scrapper.QueryTables(s.ctx)
 	s.Require().NoError(err)
@@ -90,6 +105,7 @@ func (s *OracleScrapperSuite) TestQueryTables() {
 	var foundCustomers, foundCustomerRegions bool
 	for _, t := range tables {
 		s.Equal(s.serviceName, t.Database)
+		s.NotEmptyf(lo.FromPtr(t.ObjectId), "a table reports its OBJECT_ID: %s.%s", t.Schema, t.Table)
 
 		switch {
 		case t.Schema == "SYNQ_A" && t.Table == "PRODUCTS":
@@ -132,6 +148,7 @@ func (s *OracleScrapperSuite) TestQueryCatalog() {
 	var foundIdComment, foundNameComment, foundTableComment bool
 	for _, col := range catalog {
 		s.Equal(s.serviceName, col.Database)
+		s.Nil(col.ObjectId, "Oracle has no id of its own for a column")
 
 		if col.Schema == "SYNQ_A" && col.Table == "PRODUCTS" {
 			switch col.Column {
