@@ -169,6 +169,9 @@ type CatalogColumnRow struct {
 	// declared NOT NULL. Nil when the warehouse does not report it, which is
 	// never read as either.
 	IsNullable *bool `db:"is_nullable" json:"is_nullable,omitempty" ch:"is_nullable" bigquery:"is_nullable"`
+	// ObjectId is the identifier of the column as known by the underlying warehouse,
+	// optional, see ObjectId on TableRow.
+	ObjectId *string `db:"object_id" json:"object_id,omitempty" ch:"-" bigquery:"-"`
 }
 
 type SchemaColumnField struct {
@@ -237,6 +240,12 @@ type TableRow struct {
 	// CreatedAt is when the warehouse created the object, always UTC. Nil when
 	// it does not report it.
 	CreatedAt *time.Time `db:"created_at" json:"created_at,omitempty" ch:"created_at"`
+	// ObjectId is the identifier of the object as known by the underlying
+	// warehouse, as text. It is optional: nil when the warehouse has no such
+	// identifier, or the read does not report it (Snowflake reports it only from
+	// ACCOUNT_USAGE). It is not an identity, as a warehouse can give a new
+	// identifier to an object replaced under the same name.
+	ObjectId *string `db:"object_id" json:"object_id,omitempty" ch:"-" bigquery:"-"`
 
 	// Constraints is optionally populated by QueryTables when WithConstraints() is passed.
 	// When non-nil, callers may skip a separate QueryTableConstraints call.
@@ -402,6 +411,9 @@ type DatabaseRow struct {
 	Description   *string `db:"description"    json:"description"    ch:"description"    bigquery:"description"`
 	DatabaseType  *string `db:"database_type"  json:"database_type"  ch:"database_type"  bigquery:"database_type"`
 	DatabaseOwner *string `db:"database_owner" json:"database_owner" ch:"database_owner" bigquery:"database_owner"`
+	// ObjectId is the identifier of the database as known by the underlying warehouse,
+	// optional, see ObjectId on TableRow.
+	ObjectId *string `db:"object_id" json:"object_id,omitempty" ch:"-" bigquery:"-"`
 }
 
 func (r *DatabaseRow) SetInstance(instance string) {
@@ -418,6 +430,9 @@ type SchemaRow struct {
 	Description *string `db:"description"  json:"description"  ch:"description"  bigquery:"description"`
 	SchemaType  *string `db:"schema_type"  json:"schema_type"  ch:"schema_type"  bigquery:"schema_type"`
 	SchemaOwner *string `db:"schema_owner" json:"schema_owner" ch:"schema_owner" bigquery:"schema_owner"`
+	// ObjectId is the identifier of the schema as known by the underlying warehouse,
+	// optional, see ObjectId on TableRow.
+	ObjectId *string `db:"object_id" json:"object_id,omitempty" ch:"-" bigquery:"-"`
 }
 
 func (r *SchemaRow) SetInstance(instance string) {

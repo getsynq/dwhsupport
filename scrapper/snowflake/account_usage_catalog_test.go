@@ -207,6 +207,89 @@ func (s *AccountUsageCatalogSuite) TestTableMetricsFromAccountUsageReadAUsableSh
 	s.Empty(fake.statements(sqlContains("MARKETING.information_schema")))
 }
 
+// ACCOUNT_USAGE reports the id of every object, INFORMATION_SCHEMA of none, so
+// a table of a share has no id.
+func (s *AccountUsageCatalogSuite) TestReportsTheObjectIdsFromAccountUsage() {
+	fake := s.fake()
+	withUsableShare(fake)
+	fake.routes = append([]fakeRoute{
+		{
+			match:   sqlContains("ACCOUNT_USAGE.DATABASES"),
+			columns: []string{"name", "origin", "owner", "comment", "kind", "id"},
+			rows: [][]driver.Value{
+				{"SALES", "", "SYSADMIN", "", "STANDARD", "11"},
+				{"MARKETING", "", "SYSADMIN", "", "STANDARD", "12"},
+				{"PARTNER_SHARE", "", "", "", "IMPORTED DATABASE", "13"},
+			},
+		},
+		{
+			match:   sqlContains("ACCOUNT_USAGE.SCHEMATA"),
+			columns: []string{"database", "schema", "description", "schema_owner", "object_id"},
+			rows:    [][]driver.Value{{"SALES", "PUBLIC", "", "SYSADMIN", "21"}},
+		},
+		{
+			match: sqlContains("ACCOUNT_USAGE.COLUMNS"),
+			columns: []string{
+				"instance",
+				"database",
+				"schema",
+				"table",
+				"is_view",
+				"column",
+				"type",
+				"position",
+				"object_id",
+				"table_id",
+				"table_created",
+			},
+			rows: [][]driver.Value{{"", "SALES", "PUBLIC", "ORDERS", false, "ID", "NUMBER", int64(1), "41", int64(31), nil}},
+		},
+		{
+			match:   sqlContains("ACCOUNT_USAGE.TAG_REFERENCES"),
+			columns: []string{"database", "schema", "table", "column", "domain", "tag_name", "tag_value"},
+		},
+		{
+			match:   sqlContains("ACCOUNT_USAGE.TABLES"),
+			columns: []string{"database", "schema", "table", "table_type", "description", "is_view", "is_table", "object_id"},
+			rows:    [][]driver.Value{{"SALES", "PUBLIC", "ORDERS", "BASE TABLE", "", false, true, "31"}},
+		},
+		{
+			match:   sqlContains("PARTNER_SHARE.information_schema.columns"),
+			columns: []string{"database", "schema", "table", "is_view", "column", "type", "position"},
+		},
+		{
+			match:   sqlContains("PARTNER_SHARE.information_schema.schemata"),
+			columns: []string{"database", "schema", "description"},
+		},
+	}, fake.routes...)
+	sc := newFakeSnowflakeScrapper(context.Background(), fake, &SnowflakeScrapperConf{CatalogFromAccountUsage: true})
+	ctx := context.Background()
+
+	databases, err := sc.QueryDatabases(ctx)
+	s.Require().NoError(err)
+	s.Equal(
+		map[string]string{"SALES": "11", "MARKETING": "12", "PARTNER_SHARE": "13"},
+		lo.SliceToMap(databases, func(row *scrapper.DatabaseRow) (string, string) { return row.Database, lo.FromPtr(row.ObjectId) }),
+	)
+
+	schemas, err := sc.QuerySchemas(ctx)
+	s.Require().NoError(err)
+	s.Require().Len(schemas, 1)
+	s.Equal("21", lo.FromPtr(schemas[0].ObjectId))
+
+	tables, err := sc.QueryTables(ctx)
+	s.Require().NoError(err)
+	s.Equal(
+		map[string]*string{"ORDERS": lo.ToPtr("31"), "WEATHER": nil},
+		lo.SliceToMap(tables, func(row *scrapper.TableRow) (string, *string) { return row.Table, row.ObjectId }),
+	)
+
+	columns, err := sc.QueryCatalog(ctx)
+	s.Require().NoError(err)
+	s.Require().Len(columns, 1)
+	s.Equal("41", lo.FromPtr(columns[0].ObjectId))
+}
+
 func (s *AccountUsageCatalogSuite) TestWarnsAboutSharesWithoutImportedPrivileges() {
 	fake := s.fake()
 	sc := newFakeSnowflakeScrapper(context.Background(), fake, &SnowflakeScrapperConf{CatalogFromAccountUsage: true})
