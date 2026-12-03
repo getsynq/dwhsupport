@@ -257,31 +257,59 @@ func parseCreatedFromStatement(logger logrus.FieldLogger, tokens []*sqllexer.Tok
 
 	parser.ParseToken(sqllexer.Token{Type: sqllexer.KEYWORD, Value: "OR"})
 	parser.ParseToken(sqllexer.Token{Type: sqllexer.KEYWORD, Value: "REPLACE"})
-	parser.ParseToken(sqllexer.Token{Type: sqllexer.IDENT, Value: "TRANSIENT"})
-	parser.ParseToken(sqllexer.Token{Type: sqllexer.IDENT, Value: "TEMPORARY"})
-	parser.ParseToken(sqllexer.Token{Type: sqllexer.IDENT, Value: "DYNAMIC"})
-	parser.ParseToken(sqllexer.Token{Type: sqllexer.IDENT, Value: "HYBRID"})
-	parser.ParseToken(sqllexer.Token{Type: sqllexer.IDENT, Value: "SECURE"})
-	parser.ParseToken(sqllexer.Token{Type: sqllexer.IDENT, Value: "MATERIALIZED"})
-	parser.ParseToken(sqllexer.Token{Type: sqllexer.KEYWORD, Value: "RECURSIVE"})
+
+	// The lexer types a modifier as IDENT or KEYWORD, depending on the word, so
+	// a modifier matches by its value alone.
+	for {
+		ind, token := parser.PeekToken()
+		if !createObjectModifiers[strings.ToUpper(token.Value)] {
+			break
+		}
+		parser.Index = ind
+	}
 
 	ind, nextToken := parser.PeekToken()
-	switch strings.ToUpper(nextToken.Value) {
-	case "SCHEMA", "PROCEDURE", "TASK", "STAGE", "FUNCTION", "TAG", "STREAMLIT", "PIPE":
-		return nil
-	case "TABLE", "VIEW", "STREAM":
-		parser.Index = ind
-		id, err := parser.ParseIdentifier()
-		if err != nil {
-			logger.WithError(err).Warnf("failed to parse identifier")
-			return nil
-		}
-		return lo.ToPtr(id)
-
-	default:
-		logger.Warnf("expected supported object kind but got %s", sqlparser.DumpToken(nextToken))
+	if !createdObjectKindsWithDefinition[strings.ToUpper(nextToken.Value)] {
+		// A schema's GET_DDL holds every object of the schema: policies, data
+		// metric functions, sequences, file formats and more. Only the kinds
+		// above have a SQL definition here.
 		return nil
 	}
+	parser.Index = ind
+	id, err := parser.ParseIdentifier()
+	if err != nil {
+		logger.WithError(err).Warnf("failed to parse identifier")
+		return nil
+	}
+	return lo.ToPtr(id)
+}
+
+// createObjectModifiers are the words that GET_DDL writes between
+// CREATE [OR REPLACE] and the kind of the object, in any order.
+var createObjectModifiers = map[string]bool{
+	"TRANSIENT":    true,
+	"TEMPORARY":    true,
+	"TEMP":         true,
+	"VOLATILE":     true,
+	"LOCAL":        true,
+	"GLOBAL":       true,
+	"DYNAMIC":      true,
+	"HYBRID":       true,
+	"ICEBERG":      true,
+	"EXTERNAL":     true,
+	"EVENT":        true,
+	"INTERACTIVE":  true,
+	"SECURE":       true,
+	"MATERIALIZED": true,
+	"RECURSIVE":    true,
+}
+
+// createdObjectKindsWithDefinition are the kinds of object whose statement in
+// a schema's GET_DDL is the SQL definition of the object.
+var createdObjectKindsWithDefinition = map[string]bool{
+	"TABLE":  true,
+	"VIEW":   true,
+	"STREAM": true,
 }
 
 type DatabaseAndSchema struct {
