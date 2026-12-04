@@ -184,12 +184,18 @@ func (t *pacedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	pacing := throttle.Pacing()
 	ctx := req.Context()
 
+	onTurn := t.claimTurn(req)
+
 	var waited time.Duration
 	attemptReq := req
 	for attempt := 1; ; attempt++ {
-		held, err := throttle.Acquire(ctx)
-		if err != nil {
-			return nil, err
+		var held time.Duration
+		var err error
+		if attempt > 1 || !onTurn {
+			held, err = throttle.Acquire(ctx)
+			if err != nil {
+				return nil, err
+			}
 		}
 		waited += held
 
@@ -213,6 +219,13 @@ func (t *pacedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, nil
 		}
 		throttle.Refused(refused.retryAfter)
+
+		if onTurn {
+			// The caller waits for its next turn outside the SDK's timeout (AwaitTurn).
+			// A retry here would wait under it.
+			drain(resp)
+			return nil, refused.asError(attempt, waited)
+		}
 
 		outOfAttempts := attempt >= pacing.MaxAttempts
 		outOfBudget := waited >= pacing.WaitBudget

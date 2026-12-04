@@ -388,6 +388,97 @@ func (s *PacedClientSuite) TestPacingLeavesAConfiguredTimeoutAlone() {
 	s.Equal(30, cfg.HTTPTimeoutSeconds)
 }
 
+// slowPacing holds the spacing at one value: a queue of n requests then waits n
+// times that, and no accepted request shortens it.
+var slowPacing = Pacing{
+	FirstInterval: 300 * time.Millisecond,
+	MaxInterval:   300 * time.Millisecond,
+	MaxPause:      300 * time.Millisecond,
+	DecayAfter:    1000,
+	MaxAttempts:   2,
+	WaitBudget:    10 * time.Second,
+}
+
+// queuedLineageCalls sends count lineage requests at once through a paced API client
+// whose per-attempt timeout is one second, while the throttle spaces them 300ms apart.
+// The queue is then three times longer than the timeout.
+func (s *PacedClientSuite) queuedLineageCalls(count int, awaitTurn bool) []error {
+	fake := newFakeControlPlane(s.T())
+	fake.respond = func(int) response { return response{status: http.StatusOK, body: `{}`} }
+	UsePacing(fake.server.URL, slowPacing).Refused(0)
+
+	cfg := fake.config()
+	cfg.HTTPTimeoutSeconds = 1
+	apiClient, err := NewApiClient(cfg)
+	s.Require().NoError(err)
+
+	errs := make([]error, count)
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx := context.Background()
+			if awaitTurn {
+				if ctx, errs[i] = AwaitTurn(ctx, fake.server.URL); errs[i] != nil {
+					return
+				}
+			}
+			var out struct{}
+			errs[i] = apiClient.Do(ctx, "GET", "/api/2.0/lineage-tracking/table-lineage",
+				httpclient.WithRequestData(map[string]any{"table_name": fmt.Sprintf("main.sales.t%d", i)}),
+				httpclient.WithResponseUnmarshal(&out),
+			)
+		}()
+	}
+	wg.Wait()
+	return errs
+}
+
+// TestAQueueLongerThanTheTimeoutTimesRequestsOut shows why AwaitTurn exists: the
+// SDK's inactivity timeout starts before the request reaches the throttle, so a
+// request at the back of a long queue times out while it waits for its turn. The
+// caller's own context is never cancelled here, yet the request fails with "context
+// canceled": the throttle wraps the error, so the SDK does not name it a timeout.
+func (s *PacedClientSuite) TestAQueueLongerThanTheTimeoutTimesRequestsOut() {
+	errs := lo.Compact(s.queuedLineageCalls(10, false))
+	s.Require().NotEmpty(errs, "no request waited longer than the timeout, so this test proves nothing")
+	s.ErrorIs(errs[0], context.Canceled)
+}
+
+// TestARequestOnItsTurnIsNotTimedOutByTheQueue — a caller that awaits its turn waits
+// outside the SDK's timeout, so the length of the queue does not fail its request.
+func (s *PacedClientSuite) TestARequestOnItsTurnIsNotTimedOutByTheQueue() {
+	for i, err := range s.queuedLineageCalls(10, true) {
+		s.NoError(err, "request %d", i)
+	}
+}
+
+// TestARefusalOnATurnIsHandedBackToTheCaller — the transport does not retry a request
+// sent on a turn, as that retry would wait under the SDK's timeout. The caller gets
+// the refusal and awaits its next turn.
+func (s *PacedClientSuite) TestARefusalOnATurnIsHandedBackToTheCaller() {
+	fake := newFakeControlPlane(s.T())
+	fake.respond = func(int) response {
+		return response{status: http.StatusTooManyRequests, body: rateLimitedResponse}
+	}
+	UsePacing(fake.server.URL, fastPacing)
+	apiClient, err := NewApiClient(fake.config())
+	s.Require().NoError(err)
+
+	ctx, err := AwaitTurn(context.Background(), fake.server.URL)
+	s.Require().NoError(err)
+	var out struct{}
+	err = apiClient.Do(ctx, "GET", "/api/2.0/lineage-tracking/table-lineage",
+		httpclient.WithRequestData(map[string]any{"table_name": "main.sales.orders"}),
+		httpclient.WithResponseUnmarshal(&out),
+	)
+	s.Require().Error(err)
+	s.True(IsRateLimitError(err), "the caller cannot tell this was a rate limit: %v", err)
+	s.Len(fake.offsets(), 1, "the transport retried a request sent on a turn")
+	s.Equal(1, fake.throttle().Stats().Refusals, "the refusal did not widen the spacing")
+}
+
 // callConcurrently sends count requests through the client with at most concurrency of
 // them in flight, the way a scrape reads a workspace's tables.
 func callConcurrently(ctx context.Context, client *databricks.WorkspaceClient, count, concurrency int) error {
