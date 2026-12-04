@@ -109,10 +109,10 @@ func NewDatabricksExecutor(ctx context.Context, conf *DatabricksConf) (*Databric
 		return nil, errors.New("no warehouse found")
 	}
 	odbcParams := warehouses[0].OdbcParams
-	if conf.WarehouseId != "" {
-		warehouseResp, err := client.Warehouses.GetById(ctx, conf.WarehouseId)
+	if warehouseId := NormalizeWarehouseId(conf.WarehouseId); warehouseId != "" {
+		warehouseResp, err := client.Warehouses.GetById(ctx, warehouseId)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to list get warehouse by id")
+			return nil, errors.Wrapf(err, "failed to get warehouse %q", warehouseId)
 		}
 		odbcParams = warehouseResp.OdbcParams
 	}
