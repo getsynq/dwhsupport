@@ -256,6 +256,45 @@ func TestTableLineageSql(t *testing.T) {
 	require.Contains(t, sql, "'MASKED'")
 }
 
+// GET_LINEAGE resolves its object name as a reference, so an unquoted part
+// folds to upper case. The parts come from information_schema exactly as
+// Snowflake stores them, so each part is quoted.
+func TestLineageObjectNameQuotesEachPart(t *testing.T) {
+	cases := []struct {
+		name string
+		fqn  scrapper.DwhFqn
+		want string
+	}{
+		{
+			name: "upper case",
+			fqn:  scrapper.DwhFqn{DatabaseName: "DB", SchemaName: "PUBLIC", ObjectName: "ORDERS"},
+			want: `"DB"."PUBLIC"."ORDERS"`,
+		},
+		{
+			name: "lower case schema created quoted",
+			fqn:  scrapper.DwhFqn{DatabaseName: "DB", SchemaName: "raw", ObjectName: "T"},
+			want: `"DB"."raw"."T"`,
+		},
+		{
+			name: "dot, dash and space in a name",
+			fqn:  scrapper.DwhFqn{DatabaseName: "DB", SchemaName: "my-schema", ObjectName: "a.b c"},
+			want: `"DB"."my-schema"."a.b c"`,
+		},
+		{
+			name: "double quote in a name",
+			fqn:  scrapper.DwhFqn{DatabaseName: "DB", SchemaName: "PUBLIC", ObjectName: `say "hi"`},
+			want: `"DB"."PUBLIC"."say ""hi"""`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := lineageObjectName(c.fqn)
+			require.NoError(t, err)
+			require.Equal(t, c.want, got)
+		})
+	}
+}
+
 func TestIsGetLineageUnknownError(t *testing.T) {
 	cases := []struct {
 		name string

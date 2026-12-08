@@ -191,7 +191,10 @@ func (e *SnowflakeScrapper) QueryTableLineage(ctx context.Context, fqn scrapper.
 	if err != nil {
 		return nil, err
 	}
-	dbFqn := fmt.Sprintf("%s.%s.%s", fqn.DatabaseName, fqn.SchemaName, fqn.ObjectName)
+	dbFqn, err := lineageObjectName(fqn)
+	if err != nil {
+		return nil, err
+	}
 
 	rows, err := e.Executor().QueryRows(ctx, sql, dbFqn)
 	if err != nil {
@@ -219,6 +222,11 @@ func (e *SnowflakeScrapper) QueryTableLineage(ctx context.Context, fqn scrapper.
 		}).Info("GET_LINEAGE returned edges without a named source or target, skipping them")
 	}
 	return scanned.edges, nil
+}
+
+// lineageObjectName is the object name GET_LINEAGE is asked about.
+func lineageObjectName(fqn scrapper.DwhFqn) (string, error) {
+	return fmt.Sprintf("%s.%s.%s", fqn.DatabaseName, fqn.SchemaName, fqn.ObjectName), nil
 }
 
 func tableLineageSql(depth int) (string, error) {
