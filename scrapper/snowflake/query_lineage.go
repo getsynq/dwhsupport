@@ -2,7 +2,6 @@ package snowflake
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/getsynq/dwhsupport/exec/querystats"
@@ -224,9 +223,20 @@ func (e *SnowflakeScrapper) QueryTableLineage(ctx context.Context, fqn scrapper.
 	return scanned.edges, nil
 }
 
-// lineageObjectName is the object name GET_LINEAGE is asked about.
+// lineageObjectName is the object name GET_LINEAGE is asked about. Each part
+// is a name as Snowflake reports it in information_schema, and is quoted, as
+// GET_LINEAGE resolves the name as a reference. Unquoted, a lower-case schema
+// `raw` folds to `RAW`, and a name with a dot or a dash does not parse.
 func lineageObjectName(fqn scrapper.DwhFqn) (string, error) {
-	return fmt.Sprintf("%s.%s.%s", fqn.DatabaseName, fqn.SchemaName, fqn.ObjectName), nil
+	name, err := dwhsql.QualifiedIdent(
+		dwhsql.CanonicalIdent(fqn.DatabaseName),
+		dwhsql.CanonicalIdent(fqn.SchemaName),
+		dwhsql.CanonicalIdent(fqn.ObjectName),
+	).ToSql(dwhsql.NewSnowflakeDialect())
+	if err != nil {
+		return "", errors.Wrap(err, "failed to quote the name of the table to read the lineage of")
+	}
+	return name, nil
 }
 
 func tableLineageSql(depth int) (string, error) {
