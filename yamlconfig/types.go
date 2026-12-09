@@ -110,6 +110,9 @@ type SnowflakeConf struct {
 	CatalogFromAccountUsage bool `yaml:"catalog_from_account_usage,omitempty"`
 	// Read row counts, sizes and last change times from ACCOUNT_USAGE. They lag behind by up to three hours.
 	TableMetricsFromAccountUsage bool `yaml:"table_metrics_from_account_usage,omitempty"`
+	// Read table lineage with SNOWFLAKE.CORE.GET_LINEAGE and upload it. The agent runs one query per
+	// table changed since the last read. Needs Snowflake Enterprise Edition.
+	FetchTableLineage bool `yaml:"fetch_table_lineage,omitempty"`
 	// Set to "externalbrowser" to use SSO browser-based authentication.
 	AuthType string `yaml:"auth_type,omitempty"`
 }
