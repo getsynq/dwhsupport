@@ -60,7 +60,7 @@ func queryEachDatabase[T any](
 }
 
 // databaseReader reads one database. Its error means it read nothing of the
-// database.
+// database, except an *IncompleteError, which comes with the rows it read.
 type databaseReader[T any] func(ctx context.Context, database string) ([]*T, error)
 
 // readDatabases runs read over the databases concurrently, so a database the
@@ -71,7 +71,8 @@ type databaseReader[T any] func(ctx context.Context, database string) ([]*T, err
 //
 // A caller that asked with scrapper.WithIncompleteResults gets the other
 // databases' rows and an *IncompleteError naming each failed database as
-// omitted for failedPart. One that did not, or a wholeListing, keeps the
+// omitted for failedPart, and the omissions of each database read in part. One
+// that did not, or a wholeListing, keeps the
 // behaviour it had: the first failure fails the call. Either way a cancelled
 // context fails the call, and so does a call in which every database failed,
 // with the first failure, since there is nothing partial about reading nothing.
@@ -112,11 +113,19 @@ func readDatabases[T any](
 	var out []*T
 	var omissions []scrapper.Omission
 	var firstErr error
+	var failed int
 	for i, r := range reads {
 		if r.err == nil {
 			out = append(out, r.rows...)
 			continue
 		}
+		// A database read in part keeps its rows, and says what it left out.
+		if incomplete, ok := scrapper.AsIncomplete(r.err); ok {
+			out = append(out, r.rows...)
+			omissions = append(omissions, incomplete.Omissions...)
+			continue
+		}
+		failed++
 		logging.GetLogger(ctx).WithField("database", databases[i]).WithError(r.err).
 			Warn("Database could not be read, leaving it out")
 		if firstErr == nil {
@@ -124,7 +133,7 @@ func readDatabases[T any](
 		}
 		omissions = append(omissions, scrapper.Omission{Database: databases[i], Part: failedPart, Err: r.err})
 	}
-	if len(databases) > 0 && len(omissions) == len(databases) {
+	if len(databases) > 0 && failed == len(databases) {
 		return nil, firstErr
 	}
 	return out, scrapper.Incomplete(omissions)

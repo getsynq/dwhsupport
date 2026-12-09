@@ -3,6 +3,7 @@ package fabric
 import (
 	"context"
 	_ "embed"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -25,9 +26,37 @@ var queryTableMetricsTablesSql string
 // warehouses with thousands of tables.
 const rowCountBatchSize = 50
 
+// dbLiteralPlaceholder is the name of the database as a string literal in the
+// table listing, for HAS_PERMS_BY_NAME.
+const dbLiteralPlaceholder = "{{DB_LITERAL}}"
+
 type fabricTableRef struct {
 	Schema string `db:"schema"`
 	Table  string `db:"table"`
+}
+
+// fabricTableListing is a table of the metrics listing, and whether the
+// connection may read its rows.
+type fabricTableListing struct {
+	Schema    string `db:"schema"`
+	Table     string `db:"table"`
+	CanSelect bool   `db:"can_select"`
+}
+
+// selectRefusedError is why a table has no row count: the connection may see
+// the table (VIEW DEFINITION) but not read its rows (SELECT).
+type selectRefusedError struct {
+	database, schema, table string
+}
+
+func (e *selectRefusedError) Error() string {
+	return fmt.Sprintf("the SELECT permission is missing on %s.%s.%s, so its rows cannot be counted", e.database, e.schema, e.table)
+}
+
+// isSelectRefused reports whether err is a selectRefusedError.
+func isSelectRefused(err error) bool {
+	var refused *selectRefusedError
+	return errors.As(err, &refused)
 }
 
 // QueryTableMetrics returns row counts for Fabric Warehouse tables.
@@ -56,6 +85,12 @@ type fabricTableRef struct {
 // lastMetricsFetchTime is ignored: the row count has no cheaper read to skip,
 // so every call recomputes counts.
 //
+// Only the tables that the connection may SELECT are counted. A principal with
+// VIEW DEFINITION alone sees every table, so each table without SELECT is an
+// omission with a permission error, and the other tables keep their counts. A
+// caller that does not accept an incomplete result gets that error. A table
+// without SELECT still has a row if its Delta log gives the last change.
+//
 // Workspace-centric: the in-scope databases are iterated concurrently, and each
 // table is counted with a three-part [db].[schema].[table] name. A database
 // whose listing or any count fails is left out whole (readDatabases).
@@ -71,12 +106,33 @@ func (e *FabricScrapper) QueryTableMetrics(ctx context.Context, lastMetricsFetch
 
 func (e *FabricScrapper) tableMetricsForDatabase(ctx context.Context, database string) ([]*scrapper.TableMetricsRow, error) {
 	listSql := expandDatabase(scope.AppendScopeConditions(ctx, queryTableMetricsTablesSql, "", "s.name", "t.name"), database)
-	refs, err := dwhexecfabric.NewQuerier[fabricTableRef](e.executor).QueryMany(ctx, listSql)
+	listSql = strings.ReplaceAll(listSql, dbLiteralPlaceholder, sqlStringLiteral(database))
+	listed, err := dwhexecfabric.NewQuerier[fabricTableListing](e.executor).QueryMany(ctx, listSql)
 	if err != nil {
 		return nil, err
 	}
-	if len(refs) == 0 {
+	if len(listed) == 0 {
 		return nil, nil
+	}
+	var refs, readable []*fabricTableRef
+	var refused []scrapper.Omission
+	for _, l := range listed {
+		ref := &fabricTableRef{Schema: l.Schema, Table: l.Table}
+		refs = append(refs, ref)
+		if l.CanSelect {
+			readable = append(readable, ref)
+			continue
+		}
+		refused = append(refused, scrapper.Omission{
+			Database: database,
+			Schema:   l.Schema,
+			Table:    l.Table,
+			Part:     scrapper.OmittedMetrics,
+			Err:      &selectRefusedError{database: database, schema: l.Schema, table: l.Table},
+		})
+	}
+	if len(refused) > 0 && !scrapper.IncompleteResultsAccepted(ctx) {
+		return nil, refused[0].Err
 	}
 
 	// The Delta log reads need only the table names, so they run while the
@@ -91,7 +147,7 @@ func (e *FabricScrapper) tableMetricsForDatabase(ctx context.Context, database s
 	var out []*scrapper.TableMetricsRow
 	g.Go(func() error {
 		var err error
-		out, err = e.countRows(gctx, database, refs)
+		out, err = e.countRows(gctx, database, readable)
 		return err
 	})
 	if err := g.Wait(); err != nil {
@@ -100,7 +156,18 @@ func (e *FabricScrapper) tableMetricsForDatabase(ctx context.Context, database s
 	for _, row := range out {
 		row.UpdatedAt = changes[fabricTableRef{Schema: row.Schema, Table: row.Table}]
 	}
-	return out, nil
+	for _, o := range refused {
+		if at := changes[fabricTableRef{Schema: o.Schema, Table: o.Table}]; at != nil {
+			out = append(out, &scrapper.TableMetricsRow{
+				Instance:  e.conf.Host,
+				Database:  database,
+				Schema:    o.Schema,
+				Table:     o.Table,
+				UpdatedAt: at,
+			})
+		}
+	}
+	return out, scrapper.Incomplete(refused)
 }
 
 // countRows counts the rows of the tables, rowCountBatchSize tables in each query.

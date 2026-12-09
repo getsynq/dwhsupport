@@ -440,15 +440,36 @@ func seedWorkspace(t *testing.T) *fakeWorkspace {
 	return w
 }
 
+// metricsRoutes answers the table listing and the row counts of a database.
+// The connection may SELECT every table.
 func metricsRoutes(database string, tables ...[2]string) []fakeRoute {
+	listed := make([]listedTable, 0, len(tables))
+	for _, tbl := range tables {
+		listed = append(listed, listedTable{schema: tbl[0], table: tbl[1], canSelect: true})
+	}
+	return metricsRoutesWithGrants(database, listed...)
+}
+
+// listedTable is a table of the metrics listing, and whether the connection
+// may SELECT it.
+type listedTable struct {
+	schema, table string
+	canSelect     bool
+}
+
+// metricsRoutesWithGrants answers the table listing of a database, and the row
+// counts of the tables that the connection may SELECT.
+func metricsRoutesWithGrants(database string, tables ...listedTable) []fakeRoute {
 	db := "[" + database + "]."
 	var listRows, countRows [][]driver.Value
 	for i, tbl := range tables {
-		listRows = append(listRows, []driver.Value{tbl[0], tbl[1]})
-		countRows = append(countRows, []driver.Value{tbl[0], tbl[1], int64(10 * (i + 1))})
+		listRows = append(listRows, []driver.Value{tbl.schema, tbl.table, tbl.canSelect})
+		if tbl.canSelect {
+			countRows = append(countRows, []driver.Value{tbl.schema, tbl.table, int64(10 * (i + 1))})
+		}
 	}
 	return []fakeRoute{
-		{match: sqlContains(db + "sys.tables t"), columns: []string{"schema", "table"}, rows: listRows},
+		{match: sqlContains(db + "sys.tables t"), columns: []string{"schema", "table", "can_select"}, rows: listRows},
 		{match: sqlContains("COUNT_BIG(*)", db), columns: []string{"schema", "table", "row_count"}, rows: countRows},
 	}
 }
