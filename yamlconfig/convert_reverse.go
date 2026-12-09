@@ -94,6 +94,7 @@ func snowflakeConfFromProto(c *agentdwhv1.SnowflakeConf) *SnowflakeConf {
 
 		CatalogFromAccountUsage:      c.GetCatalogFromAccountUsage(),
 		TableMetricsFromAccountUsage: c.GetTableMetricsFromAccountUsage(),
+		FetchTableLineage:            c.GetFetchTableLineage(),
 	}
 	if sf.PrivateKey != "" {
 		sf.PrivateKeyFile = ""

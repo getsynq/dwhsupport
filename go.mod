@@ -3,7 +3,7 @@ module github.com/getsynq/dwhsupport
 go 1.26.0
 
 require (
-	buf.build/gen/go/getsynq/api/protocolbuffers/go v1.36.12-20261030143202-da99e3ecf625.2
+	buf.build/gen/go/getsynq/api/protocolbuffers/go v1.36.12-20261208221102-6ac4baac1532.2
 	cloud.google.com/go v0.123.0
 	cloud.google.com/go/auth v0.24.1
 	cloud.google.com/go/bigquery v1.86.3

@@ -145,6 +145,9 @@ func snowflakeConfToProto(c *SnowflakeConf) *agentdwhv1.SnowflakeConf {
 	if c.TableMetricsFromAccountUsage {
 		sf.TableMetricsFromAccountUsage = &c.TableMetricsFromAccountUsage
 	}
+	if c.FetchTableLineage {
+		sf.FetchTableLineage = &c.FetchTableLineage
+	}
 	return sf
 }
 

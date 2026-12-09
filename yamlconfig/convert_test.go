@@ -59,6 +59,7 @@ func TestToProtoConnections_AllTypes(t *testing.T) {
 	assert.Equal(t, "SNOWFLAKE", sfConf.GetAccountUsageDb())
 	assert.True(t, sfConf.GetCatalogFromAccountUsage())
 	assert.True(t, sfConf.GetTableMetricsFromAccountUsage())
+	assert.True(t, sfConf.GetFetchTableLineage())
 
 	// Verify Clickhouse
 	ch := protos["ch-staging"]

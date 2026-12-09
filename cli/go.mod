@@ -19,7 +19,7 @@ require (
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260709200747-435963d16310.2 // indirect
-	buf.build/gen/go/getsynq/api/protocolbuffers/go v1.36.12-20261030143202-da99e3ecf625.2 // indirect
+	buf.build/gen/go/getsynq/api/protocolbuffers/go v1.36.12-20261208221102-6ac4baac1532.2 // indirect
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.24.1 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
