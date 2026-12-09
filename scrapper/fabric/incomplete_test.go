@@ -70,8 +70,8 @@ func healthyDatabase(database string) []fakeRoute {
 		},
 		{
 			match:   sqlContains(db + "sys.tables t"),
-			columns: []string{"schema", "table"},
-			rows:    [][]driver.Value{{"dbo", "orders"}},
+			columns: []string{"schema", "table", "can_select"},
+			rows:    [][]driver.Value{{"dbo", "orders", true}},
 		},
 		{
 			match:   sqlContains(db+"sys.schemas s", "schema_owner"),
@@ -161,7 +161,11 @@ func (s *IncompleteSuite) TestMetricsOfADatabaseWhoseCountFailsAreOmitted() {
 	sc, _ := newFakeFabricScrapper(s.T(),
 		databasesRoute("lake", "sales"),
 		[]fakeRoute{
-			{match: sqlContains("[lake].sys.tables t"), columns: []string{"schema", "table"}, rows: [][]driver.Value{{"dbo", "events"}}},
+			{
+				match:   sqlContains("[lake].sys.tables t"),
+				columns: []string{"schema", "table", "can_select"},
+				rows:    [][]driver.Value{{"dbo", "events", true}},
+			},
 			{match: sqlContains("COUNT_BIG(*)", "[lake].[dbo].[events]"), err: lakeUnavailable},
 		},
 		healthyDatabase("sales"),

@@ -163,7 +163,7 @@ func (e *FabricScrapper) Executor() *dwhexecfabric.FabricExecutor {
 }
 
 func (e *FabricScrapper) IsPermissionError(err error) bool {
-	return dwhexecfabric.IsPermissionError(err)
+	return isSelectRefused(err) || dwhexecfabric.IsPermissionError(err)
 }
 
 func (e *FabricScrapper) Capabilities() scrapper.Capabilities {
