@@ -60,6 +60,9 @@ func (e *SnowflakeScrapper) QuerySqlDefinitions(origCtx context.Context) ([]*scr
 	if err := e.addDdls(origCtx, finalResults); err != nil {
 		return nil, err
 	}
+	if err := e.addViewDefinitionsFromAccountUsage(origCtx, finalResults); err != nil {
+		return nil, err
+	}
 	return finalResults, incomplete
 }
 
@@ -71,7 +74,13 @@ func (e *SnowflakeScrapper) querySqlDefinitionsIn(origCtx context.Context, datab
 		func(groupCtx context.Context, database string) ([]*scrapper.SqlDefinitionRow, error) {
 			var tmpResults []*scrapper.SqlDefinitionRow
 
-			query := scope.AppendScopeConditions(groupCtx, fmt.Sprintf(sqlDefinitionsQuery, databaseIdent(database)), "", "table_schema", "table_name")
+			query := scope.AppendScopeConditions(
+				groupCtx,
+				fmt.Sprintf(sqlDefinitionsQuery, databaseIdent(database)),
+				"",
+				"table_schema",
+				"table_name",
+			)
 			rows, err := e.executor.QueryRows(groupCtx, query)
 			if err != nil {
 				return nil, errors.Wrapf(err, "failed to query sql definitions for database %s", database)
