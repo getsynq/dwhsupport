@@ -30,7 +30,10 @@ func (s *SnowflakeAuthTypeTestSuite) TestBuildConfig_ExternalBrowser() {
 	s.Equal(gosnowflake.AuthTypeExternalBrowser, c.Authenticator)
 	s.Equal(120*time.Second, c.ExternalBrowserTimeout)
 	s.Equal(gosnowflake.ConfigBoolTrue, c.ClientStoreTemporaryCredential)
-	s.Equal(gosnowflake.ConfigBoolFalse, c.DisableConsoleLogin)
+	// With console login the driver opens Snowflake's /console/login page, which
+	// never hands the token to the local listener on a SAML SSO account. With it
+	// disabled the driver asks /session/authenticator-request for the IdP URL.
+	s.Equal(gosnowflake.ConfigBoolTrue, c.DisableConsoleLogin)
 	// SSO connections should not set a default database — the user's role
 	// may not have access to the workspace integration's databases.
 	s.Empty(c.Database)

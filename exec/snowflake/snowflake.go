@@ -173,8 +173,10 @@ func buildSnowflakeConfig(conf *SnowflakeConf) (*gosnowflake.Config, error) {
 		c.ExternalBrowserTimeout = 120 * time.Second
 		// Enable token caching in OS credential manager (Keychain on macOS, Credential Manager on Windows)
 		c.ClientStoreTemporaryCredential = gosnowflake.ConfigBoolTrue
-		// Allow browser-based login (don't disable console login for SSO)
-		c.DisableConsoleLogin = gosnowflake.ConfigBoolFalse
+		// DisableConsoleLogin stays true: the driver then gets the IdP URL from
+		// /session/authenticator-request, as the Snowflake CLI does. Console login
+		// opens /console/login, which on a SAML SSO account never sends the token
+		// back to the local listener.
 	default:
 		// Default: password or private key authentication.
 		// Handle inline private key (PrivateKeyFile is handled in NewSnowflakeExecutor).
