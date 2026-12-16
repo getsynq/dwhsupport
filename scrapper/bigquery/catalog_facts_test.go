@@ -58,6 +58,40 @@ func (s *BigQueryCatalogFactsSuite) TestRepeatedColumnIsNotNullable() {
 	s.Fail("synq_dwhtesting.products.tags not in the catalog")
 }
 
+// TestOnlyDeclaredShapesAreStructsOrArrays reads the products fixture, which
+// has a column of each shape. A STRUCT is a struct and an ARRAY an array, as
+// the schema declares them. A JSON value can be a scalar, an object or an
+// array, and the schema does not say which, so it is neither.
+func (s *BigQueryCatalogFactsSuite) TestOnlyDeclaredShapesAreStructsOrArrays() {
+	rows, err := s.Scrapper.QueryCatalog(s.Ctx())
+	s.Require().NoError(err)
+	columns := map[string]*scrapper.CatalogColumnRow{}
+	for _, row := range rows {
+		if row.Schema == "synq_dwhtesting" && row.Table == "products" {
+			columns[row.Column] = row
+		}
+	}
+
+	for _, expect := range []struct {
+		column, typ       string
+		isStruct, isArray bool
+	}{
+		{"id", "INTEGER", false, false},
+		{"metadata", "JSON", false, false},
+		{"tags", "STRING", false, true},
+		{"dimensions", "RECORD", true, false},
+		{"reviews", "RECORD", true, true},
+	} {
+		row, found := columns[expect.column]
+		if !s.True(found, "synq_dwhtesting.products.%s not in the catalog", expect.column) {
+			continue
+		}
+		s.Equal(expect.typ, row.Type, expect.column)
+		s.Equal(expect.isStruct, row.IsStructColumn, "%s is a struct", expect.column)
+		s.Equal(expect.isArray, row.IsArrayColumn, "%s is an array", expect.column)
+	}
+}
+
 // TestPrimaryKeyInKeyOrder reads the composite NOT ENFORCED primary key of
 // order_items, declared as (order_id, item_id).
 func (s *BigQueryCatalogFactsSuite) TestPrimaryKeyInKeyOrder() {

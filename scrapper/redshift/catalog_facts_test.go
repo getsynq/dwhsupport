@@ -92,9 +92,9 @@ func (s *RedshiftCatalogFactsSuite) TestReportsTheObjectIds() {
 }
 
 // A SUPER column can hold a scalar, an object or an array, and the catalog
-// does not say which. It is reported as a struct, as it can have nested
-// values, and never as an array.
-func (s *RedshiftCatalogFactsSuite) TestSuperColumnIsAStructAndNotAnArray() {
+// does not say which. Like a Snowflake VARIANT, it is reported as neither a
+// struct nor an array, and its type says the rest.
+func (s *RedshiftCatalogFactsSuite) TestSuperColumnIsNeitherAStructNorAnArray() {
 	columns, err := s.Scrapper.QueryCatalog(s.Ctx())
 	s.Require().NoError(err)
 
@@ -108,7 +108,7 @@ func (s *RedshiftCatalogFactsSuite) TestSuperColumnIsAStructAndNotAnArray() {
 
 	metadata := column("metadata")
 	s.Equal("super", metadata.Type)
-	s.True(metadata.IsStructColumn, "a SUPER column can have nested values")
+	s.False(metadata.IsStructColumn, "the catalog does not know if a SUPER value is an object")
 	s.False(metadata.IsArrayColumn, "the catalog does not know if a SUPER value is an array")
 
 	id := column("id")
