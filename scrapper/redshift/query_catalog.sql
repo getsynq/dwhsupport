@@ -273,10 +273,10 @@ select database_name         as database,
        ordinal_position      as position,
        -- an external column whose nullability the catalog does not know is '', which stays NULL
        case is_nullable when 'YES' then true when 'NO' then false end as is_nullable,
-       -- a SUPER value can be a scalar, an object or an array, and the catalog
-       -- does not say which: it can have nested values, so it is a struct, and
-       -- it is never reported as an array.
-       lower(type) = 'super' as is_struct_column,
+       -- a column is a struct or an array only when its type declares it, and
+       -- no Redshift type does: a SUPER value can be a scalar, an object or an
+       -- array, and the catalog does not say which.
+       false                 as is_struct_column,
        false                 as is_array_column,
        coalesce(remarks, '') as comment
 from svv_all_columns

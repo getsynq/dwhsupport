@@ -134,7 +134,7 @@ func (e *BigQueryScrapper) QueryCatalog(ctx context.Context) ([]*scrapper.Catalo
 						TableComment:   lo.EmptyableToPtr(tableMeta.Description),
 						TableTags:      tableTags,
 						ColumnTags:     columnTags[i],
-						IsStructColumn: field.Type == bigquery.RecordFieldType || field.Type == bigquery.JSONFieldType,
+						IsStructColumn: isStruct(field),
 						IsArrayColumn:  field.Repeated,
 						FieldSchemas:   toFieldSchemas(field.Schema),
 						IsNullable:     lo.ToPtr(fieldIsNullable(field)),
@@ -161,6 +161,13 @@ func (e *BigQueryScrapper) QueryCatalog(ctx context.Context) ([]*scrapper.Catalo
 	}
 
 	return rows, reads.result()
+}
+
+// isStruct tells whether the schema declares a field a struct. Only a RECORD
+// is: a JSON value can be a scalar, an object or an array, and the schema does
+// not say which, so it is not a struct, and its type says the rest.
+func isStruct(field *bigquery.FieldSchema) bool {
+	return field.Type == bigquery.RecordFieldType
 }
 
 // fieldIsNullable mirrors INFORMATION_SCHEMA.COLUMNS.is_nullable: a REQUIRED
@@ -211,7 +218,7 @@ func toFieldSchemas(schema bigquery.Schema) []*scrapper.SchemaColumnField {
 			HumanName:       fieldSchema.Name,
 			NativeType:      string(fieldSchema.Type),
 			OrdinalPosition: int32(i + 1),
-			IsStruct:        fieldSchema.Type == bigquery.RecordFieldType || fieldSchema.Type == bigquery.JSONFieldType,
+			IsStruct:        isStruct(fieldSchema),
 			IsRepeated:      fieldSchema.Repeated,
 			Fields:          toFieldSchemas(fieldSchema.Schema),
 		}
