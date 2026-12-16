@@ -216,6 +216,30 @@ func TestResolveFieldRef_CommaColumnQuoted(t *testing.T) {
 	}
 }
 
+// TestResolveFieldRef_ConcatExpression: a string concatenation has no
+// parenthesis, so only the `||` operator tells it from a column name. A column
+// name with a single `|` is still a name and is quoted.
+func TestResolveFieldRef_ConcatExpression(t *testing.T) {
+	exprs := []string{
+		"workspace || ' ' || integration_id",
+		"first_name||last_name",
+	}
+	for _, dl := range DialectsToTest() {
+		for _, expr := range exprs {
+			t.Run(dl.Name+"/"+expr, func(t *testing.T) {
+				if got := dl.Dialect.ResolveFieldRef(expr); got != expr {
+					t.Errorf("%s.ResolveFieldRef(%q) = %q, want it unchanged", dl.Name, expr, got)
+				}
+			})
+		}
+		t.Run(dl.Name+"/column with a pipe", func(t *testing.T) {
+			if got := dl.Dialect.ResolveFieldRef("a|b"); got == "a|b" {
+				t.Errorf("%s.ResolveFieldRef(%q) = %q, want it quoted", dl.Name, "a|b", got)
+			}
+		})
+	}
+}
+
 func TestMSSQLQuoteIdentifier_EscapesBracket(t *testing.T) {
 	cases := []struct {
 		in, want string
