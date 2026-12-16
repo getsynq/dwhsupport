@@ -100,6 +100,9 @@ func TestIsLikelyExpression(t *testing.T) {
 		{"events.payload.amount", true},
 		{"things as service", false},
 		{"sold AS new", false},
+		{"workspace || ' ' || integration_id", true},
+		{"a||b", true},
+		{"a|b", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.in, func(t *testing.T) {

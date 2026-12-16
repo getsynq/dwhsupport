@@ -167,11 +167,18 @@ func QuoteWithBracketsIfNeeded(identifier string) string {
 // literally named `a, b` slip through raw and emit `count(a, b)` — a
 // silent two-arg call rather than a quoting failure. Without the marker
 // such a name hits needsQuoting and is quoted correctly.
+//
+// `||` is the string concatenation operator (`workspace || ' ' || id`), an
+// expression with no parenthesis. A single `|` is not a marker, so a column
+// name that contains one is quoted. Other binary operators (`+`, `-`, `*`,
+// `/`) are not markers: column names such as `_meta/mtime` or `order-id`
+// contain them.
 var sqlExpressionMarkers = [...]string{
 	"(", ")",
 	"->>", "->",
 	"#>>", "#>",
 	"::",
+	"||",
 	".",
 }
 
