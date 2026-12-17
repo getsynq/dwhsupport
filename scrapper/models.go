@@ -99,8 +99,9 @@ func (r TableMetricsRow) TableFqn() DwhFqn {
 type TagKind string
 
 const (
-	// TagKindLabel is free key-value metadata on an object: BigQuery labels and
-	// Databricks tags. The name is the key, the value may be empty.
+	// TagKindLabel is free key-value metadata on an object: BigQuery labels,
+	// Databricks tags and the parts of a SQL Server sensitivity classification.
+	// The name is the key, the value may be empty.
 	TagKindLabel TagKind = "label"
 	// TagKindGovernedTag is a tag that is an object of its own, with the values
 	// it allows and the policies it carries: Snowflake tags. The name is the
