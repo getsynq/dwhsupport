@@ -9,6 +9,7 @@ import (
 	"github.com/getsynq/dwhsupport/scrapper"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	gosnowflake "github.com/snowflakedb/gosnowflake"
 )
 
 var (
@@ -217,7 +218,9 @@ func (s *AccountUsageCatalogSuite) TestCatalogWithoutTagReferences() {
 	withReplacedOrders(fake)
 	fake.routes = append([]fakeRoute{{
 		match: sqlContains("ACCOUNT_USAGE.TAG_REFERENCES"),
-		err:   errors.New("003001 (42501): SQL access control error: Insufficient privileges to operate on view 'TAG_REFERENCES'"),
+		err: &gosnowflake.SnowflakeError{
+			Number: 3001, SQLState: "42501", Message: "SQL access control error: Insufficient privileges to operate on view 'TAG_REFERENCES'",
+		},
 	}}, fake.routes...)
 	sc := newFakeSnowflakeScrapper(context.Background(), fake, &SnowflakeScrapperConf{CatalogFromAccountUsage: true})
 

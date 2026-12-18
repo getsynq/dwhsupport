@@ -167,10 +167,6 @@ func (s *PolicyReferencesSuite) TestOneFailedReadKeepsTheOther() {
 			tags: tagReferencesAnswering(tag), policies: policyReferencesFailing(refused("POLICY_REFERENCES")),
 			want: []*scrapper.Tag{pii},
 		},
-		"policy references fail otherwise": {
-			tags: tagReferencesAnswering(tag), policies: policyReferencesFailing(errors.New("connection reset by peer")),
-			want: []*scrapper.Tag{pii},
-		},
 		"tag references refused": {
 			tags: tagReferencesFailing(refused("TAG_REFERENCES")), policies: policyReferencesAnswering(policy),
 			want: []*scrapper.Tag{maskingPolicy("MY_DB.GOVERNANCE.MASK_EMAIL")},
@@ -187,6 +183,23 @@ func (s *PolicyReferencesSuite) TestOneFailedReadKeepsTheOther() {
 			s.Require().NoError(err)
 			s.Len(rows, 4)
 			s.Equal(c.want, tagsByColumn(rows)["CUSTOMERS.EMAIL"].column)
+		})
+	}
+}
+
+// A transient failure of either read fails the catalog, as a catalog without the policies would
+// add every PII column to pii=true, masked=false until the next scan.
+func (s *PolicyReferencesSuite) TestATransientFailureFailsTheCatalog() {
+	reset := errors.New("connection reset by peer")
+	for name, c := range map[string]struct{ tags, policies fakeRoute }{
+		"policy references": {tags: tagReferencesAnswering(), policies: policyReferencesFailing(reset)},
+		"tag references":    {tags: tagReferencesFailing(reset), policies: policyReferencesAnswering()},
+	} {
+		s.Run(name, func() {
+			scr, _ := s.scrapperWith(nil, c.tags, c.policies)
+			_, err := scr.QueryCatalog(context.Background())
+			s.Require().Error(err)
+			s.ErrorContains(err, name)
 		})
 	}
 }
@@ -228,12 +241,23 @@ func (s *AccountUsageCatalogSuite) TestCatalogWithPolicies() {
 func (s *AccountUsageCatalogSuite) TestCatalogWithoutPolicyReferences() {
 	fake := s.fake()
 	withReplacedOrders(fake)
-	fake.routes = append([]fakeRoute{policyReferencesFailing(
-		errors.New("003001 (42501): SQL access control error: Insufficient privileges to operate on view 'POLICY_REFERENCES'"),
-	)}, fake.routes...)
+	fake.routes = append([]fakeRoute{policyReferencesFailing(&gosnowflake.SnowflakeError{
+		Number: 3001, SQLState: "42501", Message: "SQL access control error: Insufficient privileges to operate on view 'POLICY_REFERENCES'",
+	})}, fake.routes...)
 	sc := newFakeSnowflakeScrapper(context.Background(), fake, &SnowflakeScrapperConf{CatalogFromAccountUsage: true})
 
 	columns, err := sc.QueryCatalog(context.Background())
 	s.Require().NoError(err)
 	s.Len(columns, 2)
+}
+
+// A transient POLICY_REFERENCES failure fails the catalog from ACCOUNT_USAGE too.
+func (s *AccountUsageCatalogSuite) TestCatalogFailsWhenPolicyReferencesFail() {
+	fake := s.fake()
+	withReplacedOrders(fake)
+	fake.routes = append([]fakeRoute{policyReferencesFailing(errors.New("connection reset by peer"))}, fake.routes...)
+	sc := newFakeSnowflakeScrapper(context.Background(), fake, &SnowflakeScrapperConf{CatalogFromAccountUsage: true})
+
+	_, err := sc.QueryCatalog(context.Background())
+	s.ErrorContains(err, "policy references")
 }
