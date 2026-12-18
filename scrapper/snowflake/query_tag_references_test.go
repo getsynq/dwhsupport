@@ -56,7 +56,7 @@ func (s *TagReferencesSuite) catalogRoutes() []fakeRoute {
 
 func (s *TagReferencesSuite) scrapper(conf *SnowflakeScrapperConf, tagReferences fakeRoute) (*SnowflakeScrapper, *fakeSnowflake) {
 	ctx := context.Background()
-	fake := &fakeSnowflake{t: s.T(), routes: append(s.catalogRoutes(), tagReferences)}
+	fake := &fakeSnowflake{t: s.T(), routes: append(s.catalogRoutes(), tagReferences, policyReferencesAnswering())}
 	if conf == nil {
 		conf = &SnowflakeScrapperConf{}
 	}
@@ -174,6 +174,27 @@ func (s *TagReferencesSuite) TestTheScopeIsPushedDown() {
 	s.NotContains(statements[0], "SYNQ_SCOPE_FILTER")
 }
 
+// Any other failure fails the catalog. A catalog without tags is a full snapshot that drops
+// every tag downstream, and the next scan brings them back, so a transient failure would add and
+// remove members of every selection by a tag.
+func (s *TagReferencesSuite) TestATransientTagReferencesFailureFailsTheCatalog() {
+	for name, failure := range map[string]error{
+		"a dropped connection": errors.New("connection reset by peer"),
+		"a timeout": &gosnowflake.SnowflakeError{
+			Number: 630, SQLState: "57014", Message: "Statement reached its statement or warehouse timeout of 600 second(s) and was canceled.",
+		},
+	} {
+		s.Run(name, func() {
+			scr, _ := s.scrapper(nil, tagReferencesFailing(failure))
+			_, err := scr.QueryCatalog(context.Background())
+			s.Require().Error(err)
+			s.ErrorContains(err, "tag references")
+		})
+	}
+}
+
+// A refused TAG_REFERENCES, or a missing AccountUsageDb, gives a catalog without these tags. The
+// refusal is the same on every scan, so the tags do not come and go.
 func (s *TagReferencesSuite) TestACatalogIsReadWithoutTagsWhenTagReferencesFails() {
 	cases := map[string]error{
 		"refused": &gosnowflake.SnowflakeError{
@@ -182,7 +203,6 @@ func (s *TagReferencesSuite) TestACatalogIsReadWithoutTagsWhenTagReferencesFails
 		"a missing account usage database": &gosnowflake.SnowflakeError{
 			Number: 2003, SQLState: "02000", Message: "SQL compilation error:\nDatabase 'USAGE_COPY' does not exist or not authorized.",
 		},
-		"any other failure": errors.New("connection reset by peer"),
 	}
 	for name, failure := range cases {
 		s.Run(name, func() {

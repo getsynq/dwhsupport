@@ -249,6 +249,10 @@ func (s *AccountUsageCatalogSuite) TestReportsTheObjectIdsFromAccountUsage() {
 			columns: []string{"database", "schema", "table", "column", "domain", "tag_name", "tag_value"},
 		},
 		{
+			match:   sqlContains("ACCOUNT_USAGE.POLICY_REFERENCES"),
+			columns: policyReferenceColumns,
+		},
+		{
 			match:   sqlContains("ACCOUNT_USAGE.TABLES"),
 			columns: []string{"database", "schema", "table", "table_type", "description", "is_view", "is_table", "object_id"},
 			rows:    [][]driver.Value{{"SALES", "PUBLIC", "ORDERS", "BASE TABLE", "", false, true, "31"}},

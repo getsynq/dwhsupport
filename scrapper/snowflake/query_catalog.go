@@ -52,7 +52,7 @@ func (e *SnowflakeScrapper) QueryCatalog(origCtx context.Context) ([]*scrapper.C
 	if scrapper.Failed(err) {
 		return nil, err
 	}
-	if tagErr := e.addTagReferences(origCtx, databasesToQuery, finalResults); tagErr != nil {
+	if tagErr := e.addObjectTags(origCtx, databasesToQuery, finalResults); tagErr != nil {
 		return nil, tagErr
 	}
 

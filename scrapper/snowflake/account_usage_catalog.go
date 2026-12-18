@@ -377,13 +377,13 @@ func (e *SnowflakeScrapper) queryCatalogFromAccountUsage(ctx context.Context) ([
 		return nil, err
 	}
 	// TAG_REFERENCES is as slow to read as COLUMNS on a large account, so the
-	// two are read at the same time.
+	// tags and policies are read at the same time as the columns.
 	var references *tagReferences
 	var referencesErr error
 	referencesRead := make(chan struct{})
 	go func() {
 		defer close(referencesRead)
-		references, referencesErr = e.queryTagReferences(ctx, databases)
+		references, referencesErr = e.queryObjectTags(ctx, databases)
 	}()
 
 	columns, err := selectAccountUsage[accountUsageColumnRow](
@@ -412,9 +412,10 @@ func (e *SnowflakeScrapper) queryCatalogFromAccountUsage(ctx context.Context) ([
 		return nil, err
 	}
 	rows = append(rows, streamCatalogRows(ctx, streams, rows)...)
-	if err := e.applyTagReferences(ctx, references, referencesErr, rows); err != nil {
-		return nil, err
+	if referencesErr != nil {
+		return nil, referencesErr
 	}
+	references.apply(rows)
 	return scope.FilterRows(rows, scope.GetScope(ctx)), incomplete
 }
 

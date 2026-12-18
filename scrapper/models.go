@@ -116,6 +116,18 @@ const (
 	TagKindPolicyTag TagKind = "policy_tag"
 )
 
+// The names of the label tags that say a policy of the platform is attached
+// to an object. The value is the full name of the policy, or empty when the
+// platform does not give it.
+const (
+	// MaskingPolicyTagName is on a column that the platform masks: a Snowflake
+	// masking policy.
+	MaskingPolicyTagName = "masking_policy"
+	// RowAccessPolicyTagName is on a table whose rows the platform filters: a
+	// Snowflake row access policy.
+	RowAccessPolicyTagName = "row_access_policy"
+)
+
 // Tag is a tag or label the warehouse assigns to a table or a column. Kind
 // says which, and the name is the platform's own, with nothing added to it.
 type Tag struct {
