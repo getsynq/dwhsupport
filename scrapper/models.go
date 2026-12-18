@@ -185,6 +185,12 @@ type CatalogColumnRow struct {
 	// ObjectId is the identifier of the column as known by the underlying warehouse,
 	// optional, see ObjectId on TableRow.
 	ObjectId *string `db:"object_id" json:"object_id,omitempty" ch:"-" bigquery:"-"`
+	// MaskingPoliciesRead is true when the scrapper read the masking policies of
+	// the table. Then a column without a MaskingPolicyTagName tag is not masked.
+	// When it is false, nothing is known about the masking of the columns: the
+	// platform has no policy read, or the read was refused. Every row of a
+	// table has the same value.
+	MaskingPoliciesRead bool `json:"masking_policies_read,omitempty"`
 }
 
 type SchemaColumnField struct {

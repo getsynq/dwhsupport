@@ -130,6 +130,7 @@ func streamCatalogRows(ctx context.Context, streamRows []*ShowStreamsRow, column
 					Database:        streamRow.DatabaseName,
 					Schema:          streamRow.SchemaName,
 					Table:           streamRow.Name,
+					TableType:       streamTableType,
 					Column:          sourceTableColumn.Column,
 					Type:            sourceTableColumn.Type,
 					Position:        sourceTableColumn.Position,
@@ -150,25 +151,27 @@ func streamCatalogRows(ctx context.Context, streamRows []*ShowStreamsRow, column
 
 		out = append(
 			out, &scrapper.CatalogColumnRow{
-				Instance: sourceTableColumns[0].Instance,
-				Database: streamRow.DatabaseName,
-				Schema:   streamRow.SchemaName,
-				Table:    streamRow.Name,
-				Column:   "METADATA$ACTION",
-				Type:     "VARCHAR",
-				Position: int32(len(sourceTableColumns) + 1),
-				Comment:  lo.ToPtr("Specifies the action (INSERT or DELETE)."),
+				Instance:  sourceTableColumns[0].Instance,
+				Database:  streamRow.DatabaseName,
+				Schema:    streamRow.SchemaName,
+				Table:     streamRow.Name,
+				TableType: streamTableType,
+				Column:    "METADATA$ACTION",
+				Type:      "VARCHAR",
+				Position:  int32(len(sourceTableColumns) + 1),
+				Comment:   lo.ToPtr("Specifies the action (INSERT or DELETE)."),
 			},
 		)
 		out = append(
 			out, &scrapper.CatalogColumnRow{
-				Instance: sourceTableColumns[0].Instance,
-				Database: streamRow.DatabaseName,
-				Schema:   streamRow.SchemaName,
-				Table:    streamRow.Name,
-				Column:   "METADATA$ISUPDATE",
-				Type:     "BOOLEAN",
-				Position: int32(len(sourceTableColumns) + 2),
+				Instance:  sourceTableColumns[0].Instance,
+				Database:  streamRow.DatabaseName,
+				Schema:    streamRow.SchemaName,
+				Table:     streamRow.Name,
+				TableType: streamTableType,
+				Column:    "METADATA$ISUPDATE",
+				Type:      "BOOLEAN",
+				Position:  int32(len(sourceTableColumns) + 2),
 				Comment: lo.ToPtr(
 					"Specifies whether the action recorded (INSERT or DELETE) is part of an UPDATE applied to the rows in the source table or view.",
 				),
@@ -176,13 +179,14 @@ func streamCatalogRows(ctx context.Context, streamRows []*ShowStreamsRow, column
 		)
 		out = append(
 			out, &scrapper.CatalogColumnRow{
-				Instance: sourceTableColumns[0].Instance,
-				Database: streamRow.DatabaseName,
-				Schema:   streamRow.SchemaName,
-				Table:    streamRow.Name,
-				Column:   "METADATA$ROW_ID",
-				Type:     "ROWID",
-				Position: int32(len(sourceTableColumns) + 3),
+				Instance:  sourceTableColumns[0].Instance,
+				Database:  streamRow.DatabaseName,
+				Schema:    streamRow.SchemaName,
+				Table:     streamRow.Name,
+				TableType: streamTableType,
+				Column:    "METADATA$ROW_ID",
+				Type:      "ROWID",
+				Position:  int32(len(sourceTableColumns) + 3),
 				Comment: lo.ToPtr(
 					"Specifies the unique and immutable ID for the row, which can be used to track changes to specific rows over time.",
 				),

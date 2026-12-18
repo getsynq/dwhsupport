@@ -86,6 +86,83 @@ func (s *PolicyReferencesSuite) TestPoliciesGoOnTheirColumnAndTable() {
 	}, tagsByColumn(rows))
 }
 
+// A read of POLICY_REFERENCES marks every row of the scanned databases, also
+// the rows of a table without a policy: a column without a masking_policy tag
+// is then known to be not masked.
+func (s *PolicyReferencesSuite) TestTheReadMarksEveryRowOfTheScannedDatabases() {
+	scr, _ := s.scrapperWith(nil, tagReferencesAnswering(), policyReferencesAnswering(
+		[]driver.Value{"MY_DB", "CRM", "CUSTOMERS", "EMAIL", "MASKING_POLICY", "MY_DB", "GOVERNANCE", "MASK_EMAIL"},
+	))
+	rows, err := scr.QueryCatalog(context.Background())
+	s.Require().NoError(err)
+	s.Require().Len(rows, 4)
+	for _, row := range rows {
+		s.True(row.MaskingPoliciesRead, "%s.%s", row.Table, row.Column)
+	}
+}
+
+// POLICY_REFERENCES lists only the objects the account owns, so the rows of an
+// imported share get no mark. A stream gets no mark either, as its queries are
+// masked by the policies of the table it tracks.
+func (s *PolicyReferencesSuite) TestSharesAndStreamsAreNotMarked() {
+	ctx := context.Background()
+	routes := []fakeRoute{
+		tagReferencesAnswering(),
+		policyReferencesAnswering(
+			[]driver.Value{"MY_DB", "CRM", "CUSTOMERS", "EMAIL", "MASKING_POLICY", "MY_DB", "GOVERNANCE", "MASK_EMAIL"},
+		),
+		{
+			match:   sqlContains("SHOW DATABASES"),
+			columns: []string{"name", "origin", "owner", "comment", "kind"},
+			rows: [][]driver.Value{
+				{"MY_DB", "", "SYSADMIN", "", "STANDARD"},
+				{"PARTNER_SHARE", "PARTNER.ACCOUNT.SHARE", "", "", "IMPORTED DATABASE"},
+			},
+		},
+		{
+			match:   sqlContains("SHOW STREAMS IN DATABASE MY_DB"),
+			columns: []string{"created_on", "name", "database_name", "schema_name", "table_name"},
+			rows:    [][]driver.Value{{"", "CUSTOMERS_STREAM", "MY_DB", "CRM", "MY_DB.CRM.CUSTOMERS"}},
+		},
+		{
+			match:   sqlContains("SHOW STREAMS IN DATABASE PARTNER_SHARE"),
+			columns: []string{"created_on", "name", "database_name", "schema_name", "table_name"},
+		},
+		{
+			match: sqlContains("PARTNER_SHARE.information_schema.columns"),
+			columns: []string{
+				"instance", "database", "schema", "table", "is_view", "column", "type", "numeric_precision", "numeric_scale", "position",
+			},
+			rows: [][]driver.Value{
+				{"ORG-ACCOUNT", "PARTNER_SHARE", "PUBLIC", "LEADS", false, "EMAIL", "TEXT", nil, nil, int64(1)},
+			},
+		},
+	}
+	fake := &fakeSnowflake{t: s.T(), routes: append(routes, (&TagReferencesSuite{}).catalogRoutes()...)}
+	conf := &SnowflakeScrapperConf{}
+	conf.Account = "ORG-ACCOUNT"
+	conf.Databases = []string{"MY_DB", "PARTNER_SHARE"}
+	scr := newFakeSnowflakeScrapper(ctx, fake, conf)
+
+	rows, err := scr.QueryCatalog(ctx)
+	s.Require().NoError(err)
+	read := lo.SliceToMap(rows, func(r *scrapper.CatalogColumnRow) (string, bool) {
+		return r.Database + "." + r.Table + "." + r.Column, r.MaskingPoliciesRead
+	})
+	s.Equal(map[string]bool{
+		"MY_DB.CUSTOMERS.ID":                       true,
+		"MY_DB.CUSTOMERS.EMAIL":                    true,
+		"MY_DB.ACTIVE_CUSTOMERS.EMAIL":             true,
+		"MY_DB.orders.ID":                          true,
+		"MY_DB.CUSTOMERS_STREAM.ID":                false,
+		"MY_DB.CUSTOMERS_STREAM.EMAIL":             false,
+		"MY_DB.CUSTOMERS_STREAM.METADATA$ACTION":   false,
+		"MY_DB.CUSTOMERS_STREAM.METADATA$ISUPDATE": false,
+		"MY_DB.CUSTOMERS_STREAM.METADATA$ROW_ID":   false,
+		"PARTNER_SHARE.LEADS.EMAIL":                false,
+	}, read)
+}
+
 func (s *PolicyReferencesSuite) TestPoliciesComeAfterTheTagsOfTheSameObject() {
 	scr, _ := s.scrapperWith(nil,
 		tagReferencesAnswering(
@@ -162,6 +239,7 @@ func (s *PolicyReferencesSuite) TestOneFailedReadKeepsTheOther() {
 	cases := map[string]struct {
 		tags, policies fakeRoute
 		want           []*scrapper.Tag
+		policiesRead   bool
 	}{
 		"policy references refused": {
 			tags: tagReferencesAnswering(tag), policies: policyReferencesFailing(refused("POLICY_REFERENCES")),
@@ -169,7 +247,8 @@ func (s *PolicyReferencesSuite) TestOneFailedReadKeepsTheOther() {
 		},
 		"tag references refused": {
 			tags: tagReferencesFailing(refused("TAG_REFERENCES")), policies: policyReferencesAnswering(policy),
-			want: []*scrapper.Tag{maskingPolicy("MY_DB.GOVERNANCE.MASK_EMAIL")},
+			want:         []*scrapper.Tag{maskingPolicy("MY_DB.GOVERNANCE.MASK_EMAIL")},
+			policiesRead: true,
 		},
 		"both refused": {
 			tags:     tagReferencesFailing(refused("TAG_REFERENCES")),
@@ -183,6 +262,9 @@ func (s *PolicyReferencesSuite) TestOneFailedReadKeepsTheOther() {
 			s.Require().NoError(err)
 			s.Len(rows, 4)
 			s.Equal(c.want, tagsByColumn(rows)["CUSTOMERS.EMAIL"].column)
+			for _, row := range rows {
+				s.Equal(c.policiesRead, row.MaskingPoliciesRead, "%s.%s", row.Table, row.Column)
+			}
 		})
 	}
 }
@@ -233,6 +315,9 @@ func (s *AccountUsageCatalogSuite) TestCatalogWithPolicies() {
 		"ORDERS.ID":     {table: orders},
 		"ORDERS.AMOUNT": {table: orders, column: []*scrapper.Tag{maskingPolicy("SALES.GOVERNANCE.MASK_AMOUNT")}},
 	}, tagsByColumn(columns))
+	for _, column := range columns {
+		s.True(column.MaskingPoliciesRead, column.Column)
+	}
 	s.Len(fake.statements(sqlContains("ACCOUNT_USAGE.POLICY_REFERENCES")), 1)
 }
 
@@ -249,6 +334,9 @@ func (s *AccountUsageCatalogSuite) TestCatalogWithoutPolicyReferences() {
 	columns, err := sc.QueryCatalog(context.Background())
 	s.Require().NoError(err)
 	s.Len(columns, 2)
+	for _, column := range columns {
+		s.False(column.MaskingPoliciesRead, column.Column)
+	}
 }
 
 // A transient POLICY_REFERENCES failure fails the catalog from ACCOUNT_USAGE too.

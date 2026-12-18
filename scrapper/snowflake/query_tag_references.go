@@ -59,12 +59,17 @@ type tagReferenceTable struct {
 type tagReferences struct {
 	tables  map[tagReferenceTable][]*scrapper.Tag
 	columns map[tagReferenceTable]map[string][]*scrapper.Tag
+	// policiesRead are the databases whose masking policies POLICY_REFERENCES
+	// gave. It holds no imported share, as ACCOUNT_USAGE lists only the objects
+	// the account owns.
+	policiesRead map[string]bool
 }
 
 func newTagReferences() *tagReferences {
 	return &tagReferences{
-		tables:  map[tagReferenceTable][]*scrapper.Tag{},
-		columns: map[tagReferenceTable]map[string][]*scrapper.Tag{},
+		tables:       map[tagReferenceTable][]*scrapper.Tag{},
+		columns:      map[tagReferenceTable]map[string][]*scrapper.Tag{},
+		policiesRead: map[string]bool{},
 	}
 }
 
@@ -122,9 +127,13 @@ func (e *SnowflakeScrapper) queryTagReferences(ctx context.Context, databases []
 	return result, nil
 }
 
-// apply sets the tags on the catalog rows of the objects they belong to.
+// apply sets the tags on the catalog rows of the objects they belong to, and
+// marks the rows whose masking policies were read. A stream gets no mark:
+// POLICY_REFERENCES does not list it, and a query on it is masked by the
+// policies of the table it tracks.
 func (r *tagReferences) apply(rows []*scrapper.CatalogColumnRow) {
 	for _, row := range rows {
+		row.MaskingPoliciesRead = r.policiesRead[row.Database] && row.TableType != streamTableType
 		key := tagReferenceTable{database: row.Database, schema: row.Schema, table: row.Table}
 		// Each row gets its own slice: the wrappers filter tags in place.
 		if tags := r.tables[key]; len(tags) > 0 {
@@ -136,8 +145,11 @@ func (r *tagReferences) apply(rows []*scrapper.CatalogColumnRow) {
 	}
 }
 
-// merge adds the tags of other to r.
+// merge adds the tags and the read databases of other to r.
 func (r *tagReferences) merge(other *tagReferences) {
+	for database := range other.policiesRead {
+		r.policiesRead[database] = true
+	}
 	for key, tags := range other.tables {
 		r.tables[key] = append(r.tables[key], tags...)
 	}
@@ -152,7 +164,9 @@ func (r *tagReferences) merge(other *tagReferences) {
 }
 
 // queryObjectTags reads the tags of TAG_REFERENCES and the policies of
-// POLICY_REFERENCES. A refused read gives no tags from that read: a role
+// POLICY_REFERENCES. A read of POLICY_REFERENCES marks the databases it covers
+// as read, except the imported shares. A refused read gives no tags from that
+// read, and a refused POLICY_REFERENCES marks no database: a role
 // without IMPORTED PRIVILEGES on the SNOWFLAKE database, or an AccountUsageDb
 // that does not exist. The tables then keep what GET_DDL gives in
 // QuerySqlDefinitions. A refusal is the same on every scan, so the tags do not
@@ -160,13 +174,18 @@ func (r *tagReferences) merge(other *tagReferences) {
 // snapshot, so a catalog without the tags of one scan would drop them
 // downstream until the next scan.
 func (e *SnowflakeScrapper) queryObjectTags(ctx context.Context, databases []string) (*tagReferences, error) {
+	shares, err := e.importedShares(ctx)
+	if err != nil {
+		return nil, err
+	}
 	result := newTagReferences()
 	for _, read := range []struct {
-		what  string
-		query func(context.Context, []string) (*tagReferences, error)
+		what         string
+		query        func(context.Context, []string) (*tagReferences, error)
+		readPolicies bool
 	}{
 		{what: "tag references", query: e.queryTagReferences},
-		{what: "policy references", query: e.queryPolicyReferences},
+		{what: "policy references", query: e.queryPolicyReferences, readPolicies: true},
 	} {
 		references, err := read.query(ctx, databases)
 		if err != nil {
@@ -179,6 +198,13 @@ func (e *SnowflakeScrapper) queryObjectTags(ctx context.Context, databases []str
 			logging.GetLogger(ctx).WithError(err).WithFields(logrus.Fields{"account_usage_db": e.accountUsageDb()}).
 				Warnf("%s refused, catalog read without them", read.what)
 			continue
+		}
+		if read.readPolicies {
+			for _, database := range databases {
+				if !shares[database] {
+					references.policiesRead[database] = true
+				}
+			}
 		}
 		result.merge(references)
 	}

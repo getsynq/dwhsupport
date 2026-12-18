@@ -92,6 +92,10 @@ func (e *SnowflakeScrapper) queryTablesIn(origCtx context.Context, databasesToQu
 }
 
 // streamTableRows lists streams as tables.
+// streamTableType is the table type of a stream, on its table row and on the
+// catalog rows of its columns.
+const streamTableType = "STREAM"
+
 func (e *SnowflakeScrapper) streamTableRows(streamRows []*ShowStreamsRow) []*scrapper.TableRow {
 	var out []*scrapper.TableRow
 	for _, streamRow := range streamRows {
@@ -100,7 +104,7 @@ func (e *SnowflakeScrapper) streamTableRows(streamRows []*ShowStreamsRow) []*scr
 			Database:  streamRow.DatabaseName,
 			Schema:    streamRow.SchemaName,
 			Table:     streamRow.Name,
-			TableType: "STREAM",
+			TableType: streamTableType,
 			IsView:    false,
 			IsTable:   true,
 			Options: map[string]interface{}{
