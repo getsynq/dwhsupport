@@ -112,3 +112,63 @@ func (s *TagsIntegrationSuite) TestWithoutTagReferencesTheTagsComeFromTheDdl() {
 		"SSN":   {s.tag("PII", "high")},
 	}, customers.ColumnTags)
 }
+
+// SystemTagsIntegrationSuite reads the system classification tags of the
+// dwhtesting Enterprise seed: ENTERPRISE.PII_CONTACTS has them set by hand,
+// with the customer tag PII next to them on EMAIL, and SYSTEM$CLASSIFY sets
+// them on ENTERPRISE.PII_CLASSIFIED. Point SNOWFLAKE_* at the Enterprise
+// account to run it. TAG_REFERENCES lags behind by up to two hours.
+type SystemTagsIntegrationSuite struct {
+	suite.Suite
+	database string
+}
+
+func TestSystemTagsIntegrationSuite(t *testing.T) {
+	skipWithoutSnowflake(t)
+	suite.Run(t, new(SystemTagsIntegrationSuite))
+}
+
+func (s *SystemTagsIntegrationSuite) SetupSuite() {
+	s.database = snowflakeTestConf().Databases[0]
+}
+
+func (s *SystemTagsIntegrationSuite) newScrapper() *SnowflakeScrapper {
+	sc, err := NewSnowflakeScrapper(context.Background(), &SnowflakeScrapperConf{SnowflakeConf: snowflakeTestConf()})
+	if err != nil {
+		s.T().Skipf("Could not connect to Snowflake: %v", err)
+	}
+	s.T().Cleanup(func() { _ = sc.Close() })
+	return sc
+}
+
+func (s *SystemTagsIntegrationSuite) systemTag(name, value string) *scrapper.Tag {
+	return &scrapper.Tag{TagName: "SNOWFLAKE.CORE." + name, TagValue: value, Kind: scrapper.TagKindGovernedTag}
+}
+
+func (s *SystemTagsIntegrationSuite) TestQueryCatalogReadsSystemClassificationTags() {
+	ctx := scope.WithScope(context.Background(), &scope.ScopeFilter{Include: []scope.ScopeRule{
+		{Database: s.database, Schema: "ENTERPRISE", Table: "PII_CONTACTS"},
+		{Database: s.database, Schema: "ENTERPRISE", Table: "PII_CLASSIFIED"},
+	}})
+	rows, err := s.newScrapper().QueryCatalog(ctx)
+	s.Require().NoError(err)
+	byColumn := lo.KeyBy(rows, func(r *scrapper.CatalogColumnRow) string { return r.Table + "." + r.Column })
+	if _, ok := byColumn["PII_CONTACTS.EMAIL"]; !ok {
+		s.T().Skipf("the dwhtesting Enterprise fixtures are not in database %s", s.database)
+	}
+
+	identifier := s.systemTag("PRIVACY_CATEGORY", "IDENTIFIER")
+	customerTag := &scrapper.Tag{TagName: s.database + ".ENTERPRISE.PII", TagValue: "email", Kind: scrapper.TagKindGovernedTag}
+	s.ElementsMatch(
+		[]*scrapper.Tag{identifier, s.systemTag("SEMANTIC_CATEGORY", "EMAIL"), customerTag},
+		byColumn["PII_CONTACTS.EMAIL"].ColumnTags,
+	)
+	s.ElementsMatch([]*scrapper.Tag{identifier, s.systemTag("SEMANTIC_CATEGORY", "PHONE_NUMBER")}, byColumn["PII_CONTACTS.PHONE"].ColumnTags)
+	s.Nil(byColumn["PII_CONTACTS.ID"].ColumnTags)
+	s.Nil(byColumn["PII_CONTACTS.NOTE"].ColumnTags)
+
+	s.ElementsMatch([]*scrapper.Tag{identifier, s.systemTag("SEMANTIC_CATEGORY", "EMAIL")}, byColumn["PII_CLASSIFIED.EMAIL"].ColumnTags)
+	s.ElementsMatch([]*scrapper.Tag{identifier, s.systemTag("SEMANTIC_CATEGORY", "NAME")}, byColumn["PII_CLASSIFIED.FIRST_NAME"].ColumnTags)
+	s.ElementsMatch([]*scrapper.Tag{identifier, s.systemTag("SEMANTIC_CATEGORY", "NAME")}, byColumn["PII_CLASSIFIED.LAST_NAME"].ColumnTags)
+	s.Nil(byColumn["PII_CLASSIFIED.ID"].ColumnTags)
+}

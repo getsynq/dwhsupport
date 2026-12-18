@@ -184,6 +184,33 @@ func (s *MSSQLScrapperSuite) TestQueryCatalog() {
 	s.True(foundTableComment, "Should find table comment via extended properties")
 }
 
+// TestQueryCatalogReadsSensitivityClassifications reads the classification the
+// dwhtesting seed adds to schema_b.customers: email has a label and an
+// information type, full_name an information type, region a label, id none.
+// The seed grants the user VIEW ANY SENSITIVITY CLASSIFICATION.
+func (s *MSSQLScrapperSuite) TestQueryCatalogReadsSensitivityClassifications() {
+	catalog, err := s.scrapper.QueryCatalog(s.ctx)
+	s.Require().NoError(err)
+
+	byColumn := lo.KeyBy(
+		lo.Filter(catalog, func(c *scrapper.CatalogColumnRow, _ int) bool {
+			return c.Schema == "schema_b" && c.Table == "customers"
+		}),
+		func(c *scrapper.CatalogColumnRow) string { return c.Column },
+	)
+	s.Require().Contains(byColumn, "email")
+	tag := func(name, value string) *scrapper.Tag {
+		return &scrapper.Tag{TagName: name, TagValue: value, Kind: scrapper.TagKindLabel}
+	}
+	s.Equal(
+		[]*scrapper.Tag{tag("sensitivity_label", "Confidential - GDPR"), tag("information_type", "Contact Info")},
+		byColumn["email"].ColumnTags,
+	)
+	s.Equal([]*scrapper.Tag{tag("information_type", "Name")}, byColumn["full_name"].ColumnTags)
+	s.Equal([]*scrapper.Tag{tag("sensitivity_label", "Public")}, byColumn["region"].ColumnTags)
+	s.Nil(byColumn["id"].ColumnTags)
+}
+
 func (s *MSSQLScrapperSuite) TestQueryTableMetrics() {
 	metrics, err := s.scrapper.QueryTableMetrics(s.ctx, time.Time{})
 	s.Require().NoError(err)
