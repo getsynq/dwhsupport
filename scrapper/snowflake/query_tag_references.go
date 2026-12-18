@@ -152,10 +152,13 @@ func (r *tagReferences) merge(other *tagReferences) {
 }
 
 // queryObjectTags reads the tags of TAG_REFERENCES and the policies of
-// POLICY_REFERENCES. Each read is best-effort: a role without IMPORTED
-// PRIVILEGES on the SNOWFLAKE database, or an AccountUsageDb that does not
-// exist, gives no tags from that read, and the tables keep what GET_DDL gives
-// in QuerySqlDefinitions. It answers an error only when the context is done.
+// POLICY_REFERENCES. A refused read gives no tags from that read: a role
+// without IMPORTED PRIVILEGES on the SNOWFLAKE database, or an AccountUsageDb
+// that does not exist. The tables then keep what GET_DDL gives in
+// QuerySqlDefinitions. A refusal is the same on every scan, so the tags do not
+// come and go. Any other failure fails the catalog: a catalog is a full
+// snapshot, so a catalog without the tags of one scan would drop them
+// downstream until the next scan.
 func (e *SnowflakeScrapper) queryObjectTags(ctx context.Context, databases []string) (*tagReferences, error) {
 	result := newTagReferences()
 	for _, read := range []struct {
@@ -170,12 +173,11 @@ func (e *SnowflakeScrapper) queryObjectTags(ctx context.Context, databases []str
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			logger := logging.GetLogger(ctx).WithError(err).WithFields(logrus.Fields{"account_usage_db": e.accountUsageDb()})
-			if isRefused(err) {
-				logger.Warnf("%s refused, catalog read without them", read.what)
-			} else {
-				logger.Errorf("failed to read %s, catalog read without them", read.what)
+			if !isRefused(err) {
+				return nil, err
 			}
+			logging.GetLogger(ctx).WithError(err).WithFields(logrus.Fields{"account_usage_db": e.accountUsageDb()}).
+				Warnf("%s refused, catalog read without them", read.what)
 			continue
 		}
 		result.merge(references)
