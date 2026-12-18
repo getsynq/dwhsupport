@@ -43,6 +43,10 @@ func withReplacedOrders(fake *fakeSnowflake) {
 			columns: []string{"database", "schema", "table", "column", "domain", "tag_database", "tag_schema", "tag_name", "tag_value"},
 		},
 		{
+			match:   sqlContains("ACCOUNT_USAGE.POLICY_REFERENCES"),
+			columns: policyReferenceColumns,
+		},
+		{
 			match:   sqlContains("ACCOUNT_USAGE.VIEWS"),
 			columns: []string{"database", "schema", "table", "is_view", "sql", "created"},
 			rows: [][]driver.Value{

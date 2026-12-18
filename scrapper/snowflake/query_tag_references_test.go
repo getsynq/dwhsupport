@@ -56,7 +56,7 @@ func (s *TagReferencesSuite) catalogRoutes() []fakeRoute {
 
 func (s *TagReferencesSuite) scrapper(conf *SnowflakeScrapperConf, tagReferences fakeRoute) (*SnowflakeScrapper, *fakeSnowflake) {
 	ctx := context.Background()
-	fake := &fakeSnowflake{t: s.T(), routes: append(s.catalogRoutes(), tagReferences)}
+	fake := &fakeSnowflake{t: s.T(), routes: append(s.catalogRoutes(), tagReferences, policyReferencesAnswering())}
 	if conf == nil {
 		conf = &SnowflakeScrapperConf{}
 	}

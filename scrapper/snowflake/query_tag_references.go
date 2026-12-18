@@ -54,20 +54,25 @@ type tagReferenceTable struct {
 }
 
 // tagReferences are the tags of the tables and columns of one scan, by the
-// names Snowflake reports in information_schema.
+// names Snowflake reports in information_schema: the tags of TAG_REFERENCES and
+// the policies of POLICY_REFERENCES.
 type tagReferences struct {
 	tables  map[tagReferenceTable][]*scrapper.Tag
 	columns map[tagReferenceTable]map[string][]*scrapper.Tag
+}
+
+func newTagReferences() *tagReferences {
+	return &tagReferences{
+		tables:  map[tagReferenceTable][]*scrapper.Tag{},
+		columns: map[tagReferenceTable]map[string][]*scrapper.Tag{},
+	}
 }
 
 // queryTagReferences reads the tags of every object in the databases. It
 // answers nil and an error when TAG_REFERENCES cannot be read; the caller goes
 // on without these tags.
 func (e *SnowflakeScrapper) queryTagReferences(ctx context.Context, databases []string) (*tagReferences, error) {
-	result := &tagReferences{
-		tables:  map[tagReferenceTable][]*scrapper.Tag{},
-		columns: map[tagReferenceTable]map[string][]*scrapper.Tag{},
-	}
+	result := newTagReferences()
 	if len(databases) == 0 {
 		return result, nil
 	}
@@ -131,34 +136,59 @@ func (r *tagReferences) apply(rows []*scrapper.CatalogColumnRow) {
 	}
 }
 
-// addTagReferences reads TAG_REFERENCES and sets the tags it lists on the rows.
-// The read is best-effort: a role without IMPORTED PRIVILEGES on the SNOWFLAKE
-// database, or an AccountUsageDb that does not exist, leaves the rows without
-// these tags, and their tables keep what GET_DDL gives in QuerySqlDefinitions.
-func (e *SnowflakeScrapper) addTagReferences(ctx context.Context, databases []string, rows []*scrapper.CatalogColumnRow) error {
-	references, err := e.queryTagReferences(ctx, databases)
-	return e.applyTagReferences(ctx, references, err, rows)
+// merge adds the tags of other to r.
+func (r *tagReferences) merge(other *tagReferences) {
+	for key, tags := range other.tables {
+		r.tables[key] = append(r.tables[key], tags...)
+	}
+	for key, columns := range other.columns {
+		if r.columns[key] == nil {
+			r.columns[key] = map[string][]*scrapper.Tag{}
+		}
+		for column, tags := range columns {
+			r.columns[key][column] = append(r.columns[key][column], tags...)
+		}
+	}
 }
 
-// applyTagReferences sets the tags a TAG_REFERENCES read gave on the rows, and
-// logs a read that failed, as addTagReferences describes.
-func (e *SnowflakeScrapper) applyTagReferences(
-	ctx context.Context,
-	references *tagReferences,
-	err error,
-	rows []*scrapper.CatalogColumnRow,
-) error {
+// queryObjectTags reads the tags of TAG_REFERENCES and the policies of
+// POLICY_REFERENCES. Each read is best-effort: a role without IMPORTED
+// PRIVILEGES on the SNOWFLAKE database, or an AccountUsageDb that does not
+// exist, gives no tags from that read, and the tables keep what GET_DDL gives
+// in QuerySqlDefinitions. It answers an error only when the context is done.
+func (e *SnowflakeScrapper) queryObjectTags(ctx context.Context, databases []string) (*tagReferences, error) {
+	result := newTagReferences()
+	for _, read := range []struct {
+		what  string
+		query func(context.Context, []string) (*tagReferences, error)
+	}{
+		{what: "tag references", query: e.queryTagReferences},
+		{what: "policy references", query: e.queryPolicyReferences},
+	} {
+		references, err := read.query(ctx, databases)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			logger := logging.GetLogger(ctx).WithError(err).WithFields(logrus.Fields{"account_usage_db": e.accountUsageDb()})
+			if isRefused(err) {
+				logger.Warnf("%s refused, catalog read without them", read.what)
+			} else {
+				logger.Errorf("failed to read %s, catalog read without them", read.what)
+			}
+			continue
+		}
+		result.merge(references)
+	}
+	return result, nil
+}
+
+// addObjectTags sets the tags and policies that queryObjectTags reads on the
+// rows.
+func (e *SnowflakeScrapper) addObjectTags(ctx context.Context, databases []string, rows []*scrapper.CatalogColumnRow) error {
+	references, err := e.queryObjectTags(ctx, databases)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		logger := logging.GetLogger(ctx).WithError(err).WithFields(logrus.Fields{"account_usage_db": e.accountUsageDb()})
-		if isRefused(err) {
-			logger.Warn("tag references refused, catalog read without them")
-		} else {
-			logger.Error("failed to read tag references, catalog read without them")
-		}
-		return nil
+		return err
 	}
 	references.apply(rows)
 	return nil

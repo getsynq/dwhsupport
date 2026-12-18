@@ -172,3 +172,67 @@ func (s *SystemTagsIntegrationSuite) TestQueryCatalogReadsSystemClassificationTa
 	s.ElementsMatch([]*scrapper.Tag{identifier, s.systemTag("SEMANTIC_CATEGORY", "NAME")}, byColumn["PII_CLASSIFIED.LAST_NAME"].ColumnTags)
 	s.Nil(byColumn["PII_CLASSIFIED.ID"].ColumnTags)
 }
+
+// PolicyTagsIntegrationSuite reads the policies of the dwhtesting Enterprise
+// seed: ENTERPRISE.CUSTOMERS and ENTERPRISE.CUSTOMERS_EXPORT_MASKED mask EMAIL
+// with MASK_EMAIL and SSN with MASK_SSN, CUSTOMERS has the row access policy
+// REGION_RAP, and ENTERPRISE.CUSTOMERS_EXPORT_UNMASKED has no policy. Point
+// SNOWFLAKE_* at the Enterprise account to run it. POLICY_REFERENCES lags
+// behind by up to two hours.
+type PolicyTagsIntegrationSuite struct {
+	suite.Suite
+	database string
+}
+
+func TestPolicyTagsIntegrationSuite(t *testing.T) {
+	skipWithoutSnowflake(t)
+	suite.Run(t, new(PolicyTagsIntegrationSuite))
+}
+
+func (s *PolicyTagsIntegrationSuite) SetupSuite() {
+	s.database = snowflakeTestConf().Databases[0]
+}
+
+func (s *PolicyTagsIntegrationSuite) TestBothCatalogPathsReadThePolicies() {
+	for name, fromAccountUsage := range map[string]bool{"information schema": false, "account usage": true} {
+		s.Run(name, func() {
+			sc, err := NewSnowflakeScrapper(context.Background(), &SnowflakeScrapperConf{
+				SnowflakeConf:           snowflakeTestConf(),
+				CatalogFromAccountUsage: fromAccountUsage,
+			})
+			if err != nil {
+				s.T().Skipf("Could not connect to Snowflake: %v", err)
+			}
+			s.T().Cleanup(func() { _ = sc.Close() })
+
+			ctx := scope.WithScope(context.Background(), &scope.ScopeFilter{Include: []scope.ScopeRule{
+				{Database: s.database, Schema: "ENTERPRISE", Table: "CUSTOMERS"},
+				{Database: s.database, Schema: "ENTERPRISE", Table: "CUSTOMERS_EXPORT_MASKED"},
+				{Database: s.database, Schema: "ENTERPRISE", Table: "CUSTOMERS_EXPORT_UNMASKED"},
+			}})
+			rows, err := sc.QueryCatalog(ctx)
+			s.Require().NoError(err)
+			byColumn := lo.KeyBy(rows, func(r *scrapper.CatalogColumnRow) string { return r.Table + "." + r.Column })
+			if _, ok := byColumn["CUSTOMERS.EMAIL"]; !ok {
+				s.T().Skipf("the dwhtesting Enterprise fixtures are not in database %s", s.database)
+			}
+
+			policy := func(tagName, name string) *scrapper.Tag {
+				return &scrapper.Tag{TagName: tagName, TagValue: s.database + ".ENTERPRISE." + name, Kind: scrapper.TagKindLabel}
+			}
+			hasTag := func(tags []*scrapper.Tag, name string) bool {
+				return lo.ContainsBy(tags, func(t *scrapper.Tag) bool { return t.TagName == name })
+			}
+			for _, table := range []string{"CUSTOMERS", "CUSTOMERS_EXPORT_MASKED"} {
+				s.Contains(byColumn[table+".EMAIL"].ColumnTags, policy(scrapper.MaskingPolicyTagName, "MASK_EMAIL"), table)
+				s.Contains(byColumn[table+".SSN"].ColumnTags, policy(scrapper.MaskingPolicyTagName, "MASK_SSN"), table)
+				s.False(hasTag(byColumn[table+".REGION"].ColumnTags, scrapper.MaskingPolicyTagName), table)
+			}
+			s.Contains(byColumn["CUSTOMERS.REGION"].TableTags, policy(scrapper.RowAccessPolicyTagName, "REGION_RAP"))
+			s.False(hasTag(byColumn["CUSTOMERS_EXPORT_MASKED.REGION"].TableTags, scrapper.RowAccessPolicyTagName))
+			for _, column := range []string{"EMAIL", "SSN"} {
+				s.False(hasTag(byColumn["CUSTOMERS_EXPORT_UNMASKED."+column].ColumnTags, scrapper.MaskingPolicyTagName), column)
+			}
+		})
+	}
+}

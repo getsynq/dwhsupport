@@ -80,6 +80,10 @@ func healthySales() []fakeRoute {
 			columns: tagReferenceColumns,
 		},
 		{
+			match:   sqlContains("ACCOUNT_USAGE.POLICY_REFERENCES"),
+			columns: policyReferenceColumns,
+		},
+		{
 			match:   sqlContains("SALES.information_schema.tables", `as "row_count"`),
 			columns: []string{"database", "schema", "table", "row_count", "size_bytes", "updated_at"},
 			rows:    [][]driver.Value{{"SALES", "PUBLIC", "ORDERS", int64(25), int64(1024), time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}},
