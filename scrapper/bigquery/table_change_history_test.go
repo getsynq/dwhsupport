@@ -78,3 +78,18 @@ func (s *TableChangeHistorySuite) TestBuildTableChangeHistorySQLSafeEscaping() {
 	s.Contains(sql, "project''inject", "single quote should be doubled for safe escaping")
 	s.NotContains(sql, "'project'inject'", "unescaped single quote should not appear")
 }
+
+// A load job and a CREATE TABLE AS SELECT write the table too. A load job has no
+// statement type, only its job type.
+func (s *TableChangeHistorySuite) TestLoadJobsAndCTASAreChanges() {
+	scrpr := &BigQueryScrapper{conf: &BigQueryScrapperConf{
+		BigQueryConf: dwhexecbigquery.BigQueryConf{ProjectId: "my-project", Region: "EU"},
+	}}
+	fqn := scrapper.DwhFqn{DatabaseName: "my-project", SchemaName: "dataset", ObjectName: "table"}
+	sql := scrpr.buildTableChangeHistorySQL(fqn, time.Now().Add(-time.Hour), time.Now(), 10)
+	s.Contains(sql, "job_type = 'LOAD'")
+	s.Contains(sql, "'CREATE_TABLE_AS_SELECT'")
+
+	s.Equal("COPY", normalizeBigQueryOperation("LOAD"))
+	s.Equal("OTHER", normalizeBigQueryOperation("CREATE_TABLE_AS_SELECT"))
+}
