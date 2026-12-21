@@ -37,3 +37,20 @@ func TestNormalizePrintsTimestampsInUTC(t *testing.T) {
 		t.Errorf("text = %v, want it unchanged", r["text"])
 	}
 }
+
+// A string that looks like a timestamp is data, such as a text column of dwhctl
+// query, and is printed as it is.
+func TestNormalizeKeepsTimestampStrings(t *testing.T) {
+	const text = "2024-05-01T10:00:00+02:00"
+	got, err := Normalize([]map[string]any{{"s": text, "json": map[string]any{"at": text}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := got.([]any)[0].(map[string]any)
+	if r["s"] != text {
+		t.Errorf("s = %v, want %s", r["s"], text)
+	}
+	if at := r["json"].(map[string]any)["at"]; at != text {
+		t.Errorf("json.at = %v, want %s", at, text)
+	}
+}
