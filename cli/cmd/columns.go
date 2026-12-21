@@ -81,3 +81,17 @@ var shapeColumns = output.Columns{
 	{Header: "name", Path: ".name", Default: true},
 	{Header: "native_type", Path: ".native_type", Default: true},
 }
+
+var routineColumns = output.Columns{
+	{Header: "database", Path: ".database", Default: true},
+	{Header: "schema", Path: ".schema", Default: true},
+	{Header: "name", Path: ".name", Default: true},
+	{Header: "kind", Path: ".kind", Default: true},
+	{Header: "routine_type", Path: ".routine_type", Default: true},
+	{Header: "language", Path: ".language", Default: false},
+	{Header: "arguments", Path: ".arguments", Default: false},
+	{Header: "return_type", Path: ".return_type", Default: false},
+	{Header: "description", Path: ".description", Default: false},
+	{Header: "definition", Path: ".definition", Default: false},
+	{Header: "instance", Path: ".instance", Default: false},
+}
