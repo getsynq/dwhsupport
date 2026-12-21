@@ -1,3 +1,8 @@
+// SQL Server generates a self-signed certificate with a negative serial number
+// when no certificate is configured. Go rejects such a certificate since 1.23,
+// so the TLS handshake of an encrypted connection fails before it starts.
+//go:debug x509negativeserial=1
+
 // Command dwhctl is a universal command-line interface over the Coalesce Quality dwhsupport
 // Scrapper interface. It lets any team — regardless of language — reuse the same
 // warehouse catalog and metadata-metric extraction machinery through a single
