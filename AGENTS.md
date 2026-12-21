@@ -130,6 +130,13 @@ CI builds/tests it as a separate `cli` job (`.github/workflows/go.yml`).
   `ToProtoConnection` → `connect.Connect`. A single connection keyed by dialect,
   optionally with a top-level `scope:`; portable with a `synq-dwh` `connections:`
   entry. Sources: `--config-inline`, `--config` (`-`=stdin), `$DWHCTL_CONFIG`.
+  A config with a top-level `connections:` map is a connections file, as
+  `synq-dwh` reads it. `--connection` or `$DWHCTL_CONNECTION` selects one entry,
+  and the name is optional when the map holds one connection (`selectConnection`).
+- Optional provider interfaces (`querylogs.QueryLogsProvider`,
+  `scrapper.TableChangeHistoryProvider`) are found with `scrapper.As`, which walks
+  past the scope decorator. A dialect without one prints the empty "not supported"
+  result, as `emitListErr` does for `scrapper.ErrUnsupported`.
 - Scope: config `scope:` AND CLI `--include`/`--exclude` (`db[.schema[.table]]`)
   → `scope.ScopeFilter` → `scope.NewScopedScrapper`. Every command accepts it.
 - axi.md conventions: logs→stderr, results→stdout (or `--output-file`/`-O`);

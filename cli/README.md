@@ -121,6 +121,40 @@ export DWHCTL_CONFIG=~/.config/dwhctl/prod.yaml
 dwhctl tables                                         # from $DWHCTL_CONFIG
 ```
 
+### Connections files
+
+The config can also be a connections file, as `synq-dwh` and Coalesce Quality
+Reconciliation read it: named connections under a top-level `connections` key.
+Name the connection to use with `--connection` or `$DWHCTL_CONNECTION`. If the
+file holds one connection, you can leave the name out.
+
+```yaml
+# connections.yaml
+connections:
+  prod:
+    snowflake:
+      account: ab12345.eu-west-1
+      username: SVC_READONLY
+      password: ${SF_PASSWORD}
+  dev:
+    postgres:
+      host: localhost
+      database: analytics
+      username: dev
+      password: dev
+scope:
+  include:
+    - database: ANALYTICS
+```
+
+```bash
+dwhctl tables -c connections.yaml --connection prod
+DWHCTL_CONNECTION=dev dwhctl tables -c connections.yaml
+```
+
+The top-level `scope` applies to the selected connection. A config cannot set both
+a top-level connection and a `connections` key.
+
 ### YAML or JSON
 
 **Both formats are fully supported** — YAML is a superset of JSON, so any of the
@@ -526,6 +560,9 @@ ones listed.
 | `sql-definitions` | SQL of views / materialized views (`--wide` to include the SQL text). |
 | `constraints` | Keys, indexes, partitioning, clustering. |
 | `table-metrics` | Metadata metrics: row count, size in bytes, freshness. |
+| `routines` | Stored procedures and user-defined functions: kind, type (`--wide` for language, arguments, return type, description and definition). |
+| `query-logs` | The queries the warehouse ran in a time range, from its query history: time, user, type, status, duration, SQL (`--wide` for the context, session, tables read and written, and the platform's own fields). A refused read fails with the warehouse's permission error, so it also checks a query history grant. |
+| `table-changes` | The recent writes to one table, newest first: time, operation, rows inserted, updated and deleted, and the version to use for time travel. |
 | `users` | The platform's users (logins): type, email, disabled, roles (`--wide` for default role, display name, created, last login, id, comment). Sources (catalog views, the platform's API) are reconciled into one list; `--by-source` prints each source's own rows. How complete each listing is and which facts were skipped go to stderr, with the grant that completes it. |
 | `query` | Run an arbitrary `SELECT` and stream rows. |
 | `shape` | Column shape (name/type/position) of a `SELECT` without running it. |
@@ -541,6 +578,13 @@ ones listed.
 - `query [SQL] --sql <SQL> --limit <n>` — SQL from a positional arg, `--sql`, or
   stdin (`-`); `--limit` caps rows (default 100, `0` = unlimited).
 - `shape [SQL] --sql <SQL>` and `estimate [SQL] --sql <SQL>` — same SQL sources.
+- `query-logs --since <t> --until <t> --limit <n> --obfuscate <mode>` — the range
+  is `--since` (default `1h`) to `--until` (default now), each an RFC3339
+  timestamp or a duration before now. `--limit` stops the read after that many
+  queries (default 1000, `0` = all of them). `--obfuscate` is `none` (default),
+  `redact-literals` or `remove-query`. The scope filter does not apply here.
+- `table-changes DATABASE.SCHEMA.TABLE --since <t> --until <t> --limit <n>` — the
+  range defaults to the last `7d`, and `--limit` to 100 writes.
 
 ### Global flags
 
@@ -548,6 +592,7 @@ ones listed.
 | --- | --- |
 | `-c, --config <path>` | Config file (`-` = stdin). |
 | `--config-inline <str>` | Config as an inline YAML/JSON string. |
+| `--connection <name>` | The connection to use from a connections file. |
 | `--no-expand-env` | Do not expand `${VAR}` in the config. |
 | `--include <pat>` / `--exclude <pat>` | Scope patterns (repeatable). |
 | `-o, --output <fmt>` | `table`, `json`, `yaml`, `toon`, `tsv`, `wide`. |
@@ -574,6 +619,9 @@ dwhctl table-metrics -c conn.yaml --since 24h -o json
 
 # Preview 20 rows
 dwhctl query 'SELECT * FROM analytics.public.orders' -c conn.yaml --limit 20
+
+# What did the warehouse run in the last day?
+dwhctl query-logs -c conn.yaml --since 24h --limit 0 -o json
 
 # What would this query scan?
 dwhctl estimate 'SELECT * FROM analytics.public.orders' -c conn.yaml -o json
@@ -646,6 +694,7 @@ const tables = JSON.parse(out.toString());
 | Variable | Effect |
 | --- | --- |
 | `DWHCTL_CONFIG` | Path to the connection config when neither `--config` nor `--config-inline` is set. |
+| `DWHCTL_CONNECTION` | The connection to use from a connections file when `--connection` is not set. |
 | `${...}` in config | Expanded from the environment unless `--no-expand-env` is passed. |
 | `CLAUDECODE`, `CURSOR_AGENT`, … | When present, the default output format becomes `toon` instead of `table`. |
 
