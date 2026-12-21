@@ -9,7 +9,11 @@ import (
 // top-level config key plus a couple of the fields that identify the connection.
 var supportedDialects = []map[string]any{
 	{"dialect": "snowflake", "config_key": "snowflake", "example_fields": "account, username, password|private_key, warehouse"},
-	{"dialect": "bigquery", "config_key": "bigquery", "example_fields": "project_id, service_account_key|service_account_key_file"},
+	{
+		"dialect":        "bigquery",
+		"config_key":     "bigquery",
+		"example_fields": "project_id, region, service_account_key|service_account_key_file|impersonate_service_accounts (none: Application Default Credentials)",
+	},
 	{"dialect": "databricks", "config_key": "databricks", "example_fields": "workspace_url, warehouse, auth_token|auth_client+auth_secret"},
 	{"dialect": "postgres", "config_key": "postgres", "example_fields": "host, port, database, username, password"},
 	{"dialect": "redshift", "config_key": "redshift", "example_fields": "host, port, database, username, password"},

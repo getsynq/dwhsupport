@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -105,4 +106,107 @@ func resetConfigFlags() {
 	flagNoExpandEnv = false
 	flagIncludes = nil
 	flagExcludes = nil
+	flagConnection = ""
+}
+
+const twoConnections = `connections:
+  prod:
+    postgres:
+      host: prod
+      database: db
+      username: u
+      password: p
+  dev:
+    duckdb:
+      path: /tmp/dev.duckdb
+`
+
+func TestLoadConfigConnectionsFile(t *testing.T) {
+	t.Setenv(connectionEnvVar, "")
+	defer resetConfigFlags()
+
+	t.Run("selected by flag", func(t *testing.T) {
+		resetConfigFlags()
+		flagConfigInline = twoConnections
+		flagConnection = "prod"
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Connection.DialectType() != "postgres" || cfg.Connection.Postgres.Host != "prod" {
+			t.Fatalf("wrong connection: %+v", cfg.Connection)
+		}
+		if cfg.Connection.Parallelism != 8 {
+			t.Fatalf("defaults not applied: parallelism %d", cfg.Connection.Parallelism)
+		}
+	})
+
+	t.Run("selected by env", func(t *testing.T) {
+		resetConfigFlags()
+		t.Setenv(connectionEnvVar, "dev")
+		flagConfigInline = twoConnections
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Connection.DialectType() != "duckdb" {
+			t.Fatalf("dialect = %q", cfg.Connection.DialectType())
+		}
+	})
+
+	t.Run("several without a name", func(t *testing.T) {
+		resetConfigFlags()
+		flagConfigInline = twoConnections
+		_, err := loadConfig()
+		if err == nil || !strings.Contains(err.Error(), "dev, prod") {
+			t.Fatalf("want an error naming the connections, got %v", err)
+		}
+	})
+
+	t.Run("unknown name", func(t *testing.T) {
+		resetConfigFlags()
+		flagConfigInline = twoConnections
+		flagConnection = "staging"
+		if _, err := loadConfig(); err == nil {
+			t.Fatal("expected error for an unknown connection")
+		}
+	})
+
+	t.Run("one connection needs no name", func(t *testing.T) {
+		resetConfigFlags()
+		flagConfigInline = "connections:\n  only:\n    duckdb:\n      path: /tmp/x.duckdb\n"
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Connection.DialectType() != "duckdb" {
+			t.Fatalf("dialect = %q", cfg.Connection.DialectType())
+		}
+	})
+
+	t.Run("empty connection", func(t *testing.T) {
+		resetConfigFlags()
+		flagConfigInline = "connections:\n  only:\n"
+		if _, err := loadConfig(); err == nil {
+			t.Fatal("expected error for a connection with nothing under it")
+		}
+	})
+
+	t.Run("name without a connections file", func(t *testing.T) {
+		resetConfigFlags()
+		flagConfigInline = "duckdb:\n  path: /tmp/x.duckdb\n"
+		flagConnection = "prod"
+		if _, err := loadConfig(); err == nil {
+			t.Fatal("expected error for --connection on a single-connection config")
+		}
+	})
+
+	t.Run("both forms", func(t *testing.T) {
+		resetConfigFlags()
+		flagConfigInline = "duckdb:\n  path: /tmp/x.duckdb\n" + twoConnections
+		flagConnection = "prod"
+		if _, err := loadConfig(); err == nil {
+			t.Fatal("expected error for a config with both forms")
+		}
+	})
 }

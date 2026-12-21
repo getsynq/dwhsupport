@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/getsynq/dwhsupport/connect"
@@ -34,6 +35,17 @@ import (
 //	  exclude:
 //	    - schema: STAGING
 //
+// The document can also be a connections file, as synq-dwh and synq-recon read
+// it: named connections under a top-level connections key. Then --connection
+// (or $DWHCTL_CONNECTION) names the one to use. It can be left out when the file
+// holds one connection.
+//
+//	connections:
+//	  prod:
+//	    snowflake: {...}
+//	  dev:
+//	    postgres: {...}
+//
 // ${VAR} references are expanded from the environment (disable with
 // --no-expand-env), and *_file fields (private_key_file, service_account_key_file)
 // are read relative to the config file.
@@ -43,9 +55,13 @@ var (
 	flagNoExpandEnv  bool
 	flagIncludes     []string
 	flagExcludes     []string
+	flagConnection   string
 )
 
-const configEnvVar = "DWHCTL_CONFIG"
+const (
+	configEnvVar     = "DWHCTL_CONFIG"
+	connectionEnvVar = "DWHCTL_CONNECTION"
+)
 
 // cliConfig is a single connection plus an optional universal scope filter.
 // Connection is inlined so the document matches a `connections:` entry from a
@@ -53,12 +69,17 @@ const configEnvVar = "DWHCTL_CONFIG"
 type cliConfig struct {
 	Connection yamlconfig.Connection `yaml:",inline"`
 	Scope      *yamlconfig.ScopeConf `yaml:"scope,omitempty"`
+	// Connections holds the named connections of a connections file. loadConfig
+	// moves the selected one into Connection.
+	Connections map[string]*yamlconfig.Connection `yaml:"connections,omitempty"`
 }
 
 func registerConnectionFlags(cmd *cobra.Command) {
 	cmd.PersistentFlags().
 		StringVarP(&flagConfigPath, "config", "c", "", "Path to connection config (YAML or JSON); use '-' for stdin. Falls back to $"+configEnvVar)
 	cmd.PersistentFlags().StringVar(&flagConfigInline, "config-inline", "", "Connection config as an inline YAML or JSON string")
+	cmd.PersistentFlags().StringVar(&flagConnection, "connection", "",
+		"Name of the connection to use from a connections file (a config with a top-level connections key). Falls back to $"+connectionEnvVar)
 	cmd.PersistentFlags().BoolVar(&flagNoExpandEnv, "no-expand-env", false, "Do not expand ${VAR} references in the config")
 	cmd.PersistentFlags().
 		StringArrayVar(&flagIncludes, "include", nil, "Scope include pattern 'database[.schema[.table]]' (repeatable; * is a wildcard)")
@@ -83,6 +104,9 @@ func loadConfig() (*cliConfig, error) {
 	if err := yamlconfig.Parse(data, &cfg, opts); err != nil {
 		return nil, err
 	}
+	if err := selectConnection(&cfg); err != nil {
+		return nil, err
+	}
 	if cfg.Connection.DialectType() == "" {
 		return nil, errors.New("no database type configured: the config must set exactly one of snowflake, bigquery, postgres, ... at the top level")
 	}
@@ -91,7 +115,51 @@ func loadConfig() (*cliConfig, error) {
 	if err := yamlconfig.ResolveFiles(conns, opts); err != nil {
 		return nil, err
 	}
+	yamlconfig.ApplyDefaults(conns)
 	return &cfg, nil
+}
+
+// selectConnection moves the connection that --connection names from a
+// connections file into cfg.Connection. A config without a connections key is
+// left as it is.
+func selectConnection(cfg *cliConfig) error {
+	name := flagConnection
+	if name == "" {
+		name = os.Getenv(connectionEnvVar)
+	}
+	if len(cfg.Connections) == 0 {
+		if name != "" {
+			return errors.Errorf("--connection %q needs a connections file: the config has no top-level connections key", name)
+		}
+		return nil
+	}
+	if cfg.Connection.DialectType() != "" {
+		return errors.New("the config sets both a top-level connection and a connections key: keep one of them")
+	}
+
+	names := make([]string, 0, len(cfg.Connections))
+	for n := range cfg.Connections {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+
+	if name == "" {
+		if len(names) != 1 {
+			return errors.Errorf("the connections file has %d connections (%s): pass --connection <name> or set $%s",
+				len(names), strings.Join(names, ", "), connectionEnvVar)
+		}
+		name = names[0]
+	}
+	conn, ok := cfg.Connections[name]
+	if !ok {
+		return errors.Errorf("no connection %q in the connections file, it has: %s", name, strings.Join(names, ", "))
+	}
+	if conn == nil {
+		return errors.Errorf("connection %q has nothing under it: it needs a block naming its platform, such as postgres: or bigquery:", name)
+	}
+	cfg.Connection = *conn
+	cfg.Connections = nil
+	return nil
 }
 
 func readConfigBytes() (data []byte, baseDir string, err error) {

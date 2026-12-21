@@ -16,6 +16,7 @@ func init() {
 		sqlDefinitionsCmd,
 		constraintsCmd,
 		tableMetricsCmd,
+		routinesCmd,
 	)
 }
 
@@ -91,6 +92,20 @@ var constraintsCmd = &cobra.Command{
 		return withScrapper(cmd, func(ctx context.Context, s scrapper.Scrapper) error {
 			rows, err := s.QueryTableConstraints(ctx)
 			return emitListErr("constraints", constraintColumns, rows, err)
+		})
+	},
+}
+
+var routinesCmd = &cobra.Command{
+	Use:     "routines",
+	Aliases: []string{"functions", "procedures"},
+	Short:   "List stored procedures and user-defined functions with their definitions",
+	Example: "  dwhctl routines --config conn.yaml\n" +
+		"  dwhctl routines -c conn.yaml --wide -o json",
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return withScrapper(cmd, func(ctx context.Context, s scrapper.Scrapper) error {
+			rows, err := s.QueryRoutines(ctx)
+			return emitListErr("routines", routineColumns, rows, err)
 		})
 	},
 }
