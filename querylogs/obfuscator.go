@@ -75,7 +75,7 @@ type queryObfuscatorImpl struct {
 // Modes:
 //   - ObfuscationNone: No obfuscation (returns SQL unchanged)
 //   - ObfuscationRedactLiterals: Replaces string and numeric literals with placeholders
-//   - ObfuscationRemoveQuery: Removes the entire SQL query (future feature)
+//   - ObfuscationRemoveQuery: Removes the entire SQL query (returns an empty string)
 //
 // Default behavior for ObfuscationRedactLiterals:
 //   - Replaces string and numeric literals with placeholders (e.g., 'value' -> ?, 123 -> ?)
@@ -118,8 +118,11 @@ func (o *queryObfuscatorImpl) Obfuscate(sql string) string {
 		return sql
 	}
 
-	if o.mode == ObfuscationNone {
+	switch o.mode {
+	case ObfuscationNone:
 		return sql
+	case ObfuscationRemoveQuery:
+		return ""
 	}
 
 	return o.sqlObfuscator.Obfuscate(sql)
