@@ -127,3 +127,24 @@ func (s *TableChangeHistorySuite) TestAccessHistorySQLSafeEscaping() {
 	sql := scrpr.buildAccessHistorySQL(fqn, from, to, 100)
 	s.Contains(sql, "DB''INJECT", "single quote should be doubled for safe escaping")
 }
+
+// Snowflake reads a timestamp literal without an offset in the session time zone, which
+// is America/Los_Angeles by default. The range must carry its offset.
+func (s *TableChangeHistorySuite) TestTimeRangeCarriesItsOffset() {
+	warsaw, err := time.LoadLocation("Europe/Warsaw")
+	s.Require().NoError(err)
+	from := time.Date(2025, 1, 1, 1, 0, 0, 0, warsaw)
+	to := time.Date(2025, 1, 2, 1, 0, 0, 0, warsaw)
+	fqn := scrapper.DwhFqn{DatabaseName: "DB", SchemaName: "S", ObjectName: "T"}
+	scrpr := &SnowflakeScrapper{conf: &SnowflakeScrapperConf{}}
+
+	for name, sql := range map[string]string{
+		"dml_history":    scrpr.buildDMLHistorySQL(fqn, from, to, 10),
+		"access_history": scrpr.buildAccessHistorySQL(fqn, from, to, 10),
+	} {
+		s.Run(name, func() {
+			s.Contains(sql, "'2025-01-01T00:00:00Z'")
+			s.Contains(sql, "'2025-01-02T00:00:00Z'")
+		})
+	}
+}
