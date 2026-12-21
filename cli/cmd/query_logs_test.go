@@ -139,3 +139,34 @@ func TestParseTableFqn(t *testing.T) {
 		}
 	}
 }
+
+// Providers read the query history in different orders. dwhctl prints the newest
+// queries first, and --limit keeps the newest ones, whatever the provider order.
+func TestReadQueryLogsKeepsTheNewest(t *testing.T) {
+	base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	at := func(m int) time.Time { return base.Add(time.Duration(m) * time.Minute) }
+	logs := []*querylogs.QueryLog{
+		{QueryID: "2", CreatedAt: at(2)},
+		{QueryID: "0", CreatedAt: at(0)},
+		{QueryID: "3", CreatedAt: at(3)},
+		{QueryID: "1", CreatedAt: at(1)},
+	}
+	obfuscator, err := querylogs.NewQueryObfuscator(querylogs.ObfuscationNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for limit, want := range map[int]string{0: "3210", 2: "32", 4: "3210"} {
+		rows, _, err := readQueryLogs(t.Context(), &fakeQueryLogs{logs: logs}, time.Time{}, time.Now(), obfuscator, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, r := range rows {
+			got += r.QueryID
+		}
+		if got != want {
+			t.Errorf("limit %d: got %s, want %s", limit, got, want)
+		}
+	}
+}
