@@ -533,6 +533,8 @@ Semantics:
   [jq](https://github.com/itchyny/gojq) expression (implies JSON input to jq).
 - **`--columns a,b,c`** picks specific table/TSV columns; **`--wide`** shows all;
   **`--no-headers`** omits the header row.
+- **Timestamps are in UTC.** Each warehouse returns them in its session time
+  zone, and `dwhctl` writes them all in UTC (`2026-01-02T15:04:05Z`).
 
 ```bash
 # only tables with rows, as a flat list of names
@@ -580,9 +582,10 @@ ones listed.
 - `shape [SQL] --sql <SQL>` and `estimate [SQL] --sql <SQL>` — same SQL sources.
 - `query-logs --since <t> --until <t> --limit <n> --obfuscate <mode>` — the range
   is `--since` (default `1h`) to `--until` (default now), each an RFC3339
-  timestamp or a duration before now. `--limit` stops the read after that many
-  queries (default 1000, `0` = all of them). `--obfuscate` is `none` (default),
-  `redact-literals` or `remove-query`. The scope filter does not apply here.
+  timestamp or a duration before now. The output is newest first, and `--limit`
+  keeps the newest that many queries (default 1000, `0` = all of them). It reads
+  the whole range, as each warehouse reads its query history in its own order.
+  `--obfuscate` is `none` (default), `redact-literals` or `remove-query` (no SQL). The scope filter does not apply here.
 - `table-changes DATABASE.SCHEMA.TABLE --since <t> --until <t> --limit <n>` — the
   range defaults to the last `7d`, and `--limit` to 100 writes.
 

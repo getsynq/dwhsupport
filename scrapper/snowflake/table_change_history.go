@@ -35,7 +35,10 @@ func (e *SnowflakeScrapper) FetchTableChangeHistory(
 // Only returns buckets where rows actually changed (rows_added/removed/updated > 0).
 func (e *SnowflakeScrapper) buildDMLHistorySQL(fqn scrapper.DwhFqn, from, to time.Time, limit int) string {
 	return fmt.Sprintf(`SELECT
-    end_time AS "TIMESTAMP"
+    end_time AS "TIMESTAMP",
+    rows_added AS "ROWS_INSERTED",
+    rows_updated AS "ROWS_UPDATED",
+    rows_removed AS "ROWS_DELETED"
 FROM %s.ACCOUNT_USAGE.TABLE_DML_HISTORY
 WHERE UPPER(database_name) = UPPER(%s)
   AND UPPER(schema_name) = UPPER(%s)
@@ -49,8 +52,8 @@ LIMIT %d`,
 		sqldialect.StandardSQLStringLiteral(fqn.DatabaseName),
 		sqldialect.StandardSQLStringLiteral(fqn.SchemaName),
 		sqldialect.StandardSQLStringLiteral(fqn.ObjectName),
-		from.UTC().Format("2006-01-02T15:04:05"),
-		to.UTC().Format("2006-01-02T15:04:05"),
+		from.UTC().Format("2006-01-02T15:04:05Z"),
+		to.UTC().Format("2006-01-02T15:04:05Z"),
 		limit,
 	)
 }
@@ -62,7 +65,10 @@ func (e *SnowflakeScrapper) buildAccessHistorySQL(fqn scrapper.DwhFqn, from, to 
 	// objectName in ACCESS_HISTORY is stored as DATABASE.SCHEMA.TABLE
 	objectName := fqn.DatabaseName + "." + fqn.SchemaName + "." + fqn.ObjectName
 	return fmt.Sprintf(`SELECT
-    h.query_start_time AS "TIMESTAMP"
+    h.query_start_time AS "TIMESTAMP",
+    NULL::NUMBER AS "ROWS_INSERTED",
+    NULL::NUMBER AS "ROWS_UPDATED",
+    NULL::NUMBER AS "ROWS_DELETED"
 FROM %s.ACCOUNT_USAGE.ACCESS_HISTORY h,
     LATERAL FLATTEN(INPUT => h.objects_modified) obj
 WHERE obj.value:objectDomain::string = 'Table'
@@ -73,14 +79,17 @@ ORDER BY h.query_start_time DESC
 LIMIT %d`,
 		e.accountUsageDb(),
 		sqldialect.StandardSQLStringLiteral(objectName),
-		from.UTC().Format("2006-01-02T15:04:05"),
-		to.UTC().Format("2006-01-02T15:04:05"),
+		from.UTC().Format("2006-01-02T15:04:05Z"),
+		to.UTC().Format("2006-01-02T15:04:05Z"),
 		limit,
 	)
 }
 
 type snowflakeTableChangeRow struct {
-	Timestamp time.Time `db:"TIMESTAMP"`
+	Timestamp    time.Time `db:"TIMESTAMP"`
+	RowsInserted *int64    `db:"ROWS_INSERTED"`
+	RowsUpdated  *int64    `db:"ROWS_UPDATED"`
+	RowsDeleted  *int64    `db:"ROWS_DELETED"`
 }
 
 func (e *SnowflakeScrapper) queryTableChangeEvents(ctx context.Context, sql string) ([]*scrapper.TableChangeEvent, error) {
@@ -97,8 +106,14 @@ func (e *SnowflakeScrapper) queryTableChangeEvents(ctx context.Context, sql stri
 
 	var events []*scrapper.TableChangeEvent
 	for _, row := range changeRows {
+		// Neither view tells the kind of statement: a DML history row sums an hour of
+		// changes, and an access history row tells only that the table was written.
 		events = append(events, &scrapper.TableChangeEvent{
-			Timestamp: row.Timestamp,
+			Timestamp:    row.Timestamp,
+			Operation:    "OTHER",
+			RowsInserted: row.RowsInserted,
+			RowsUpdated:  row.RowsUpdated,
+			RowsDeleted:  row.RowsDeleted,
 		})
 	}
 

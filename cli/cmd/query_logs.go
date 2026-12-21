@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"container/heap"
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"time"
 
 	"github.com/getsynq/dwhsupport/cli/internal/output"
@@ -44,7 +46,9 @@ Snowflake it needs the SNOWFLAKE database (IMPORTED PRIVILEGES). A refused read
 fails with the warehouse's permission error, so you can use this command to
 check a grant. A dialect without a query history reports so and prints nothing.
 
---limit stops the read after that many queries (0 reads all of them). The scope
+The output is newest first. --limit keeps the newest that many queries (0 keeps
+all of them). It reads the whole range, because each warehouse reads its query
+history in its own order. --obfuscate remove-query prints no SQL. The scope
 filter does not apply here: a query can touch tables in and out of scope.`,
 	Example: "  dwhctl query-logs --config conn.yaml\n" +
 		"  dwhctl query-logs -c conn.yaml --since 24h --limit 0 -o json\n" +
@@ -78,7 +82,7 @@ filter does not apply here: a query can touch tables in and out of scope.`,
 			}
 			fmt.Fprintf(output.ErrOut, "query logs: %s .. %s\n", from.Format(time.RFC3339), to.Format(time.RFC3339))
 			if truncated {
-				fmt.Fprintf(output.ErrOut, "query logs: stopped at --limit %d, there are more\n", flagQueryLogsLimit)
+				fmt.Fprintf(output.ErrOut, "query logs: kept the newest %d, the range has more\n", flagQueryLogsLimit)
 			}
 			return emitList("query logs", rows, queryLogColumns)
 		})
@@ -117,8 +121,10 @@ func parseTimeFlag(flag, s string, now time.Time) (time.Time, error) {
 	return time.Time{}, errors.Errorf("invalid %s %q: want an RFC3339 timestamp or a duration like 1h or 7d", flag, s)
 }
 
-// readQueryLogs reads the query logs of the range, at most limit of them when
-// limit is above 0. It reports whether it stopped at the limit.
+// readQueryLogs reads the query logs of the range and returns them newest first.
+// When limit is above 0 it keeps the newest limit of them, so it reads the whole
+// range because providers read the query history in different orders. It reports
+// whether the range has more queries than limit.
 func readQueryLogs(
 	ctx context.Context,
 	provider querylogs.QueryLogsProvider,
@@ -132,20 +138,53 @@ func readQueryLogs(
 	}
 	defer iter.Close()
 
-	var rows []*queryLogRow
+	kept := &oldestFirst{}
+	truncated := false
 	for {
 		log, err := iter.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			return rows, false, nil
+			break
 		}
 		if err != nil {
 			return nil, false, err
 		}
-		if limit > 0 && len(rows) == limit {
-			return rows, true, nil
+		row := newQueryLogRow(log)
+		if limit > 0 && kept.Len() == limit {
+			truncated = true
+			if !newer(row, (*kept)[0]) {
+				continue
+			}
+			heap.Pop(kept)
 		}
-		rows = append(rows, newQueryLogRow(log))
+		heap.Push(kept, row)
 	}
+
+	rows := []*queryLogRow(*kept)
+	sort.Slice(rows, func(i, j int) bool { return newer(rows[i], rows[j]) })
+	return rows, truncated, nil
+}
+
+// newer orders query logs by creation time, and by query id at the same time, so
+// the order does not depend on the provider.
+func newer(a, b *queryLogRow) bool {
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.After(b.CreatedAt)
+	}
+	return a.QueryID > b.QueryID
+}
+
+// oldestFirst is a heap of query logs with the oldest at the top.
+type oldestFirst []*queryLogRow
+
+func (h oldestFirst) Len() int           { return len(h) }
+func (h oldestFirst) Less(i, j int) bool { return newer(h[j], h[i]) }
+func (h oldestFirst) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *oldestFirst) Push(x any)        { *h = append(*h, x.(*queryLogRow)) }
+func (h *oldestFirst) Pop() any {
+	old := *h
+	last := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return last
 }
 
 // queryLogRow is one query log as the CLI prints it.
@@ -260,7 +299,7 @@ var queryLogColumns = output.Columns{
 func init() {
 	queryLogsCmd.Flags().StringVar(&flagQueryLogsSince, "since", "1h", "start of the range: an RFC3339 timestamp or a duration before now (1h, 7d)")
 	queryLogsCmd.Flags().StringVar(&flagQueryLogsUntil, "until", "", "end of the range: an RFC3339 timestamp or a duration before now (default now)")
-	queryLogsCmd.Flags().IntVar(&flagQueryLogsLimit, "limit", 1000, "stop after this many queries (0 reads all of them)")
+	queryLogsCmd.Flags().IntVar(&flagQueryLogsLimit, "limit", 1000, "keep the newest this many queries (0 keeps all of them)")
 	queryLogsCmd.Flags().
 		StringVar(&flagQueryLogsObfuscate, "obfuscate", "none", "how to obfuscate the SQL: none, redact-literals or remove-query")
 	rootCmd.AddCommand(queryLogsCmd)

@@ -86,47 +86,103 @@ type storageItemsPage struct {
 
 // ListStorageItems lists the Lakehouses, Warehouses, mirrored databases and SQL
 // databases of a workspace. It needs the Viewer role in the workspace. It returns
-// an error if any page fails, never a part of the listing.
+// an error if any type cannot be listed, never a part of the listing.
+//
+// If the typed listing of a type fails with 400 Bad Request, it lists the type with
+// the generic item listing. The API can fail a typed
+// listing with 400 UnknownError on every call while the generic listing works. The
+// generic listing gives no properties, so these items have no SQL analytics endpoint
+// and no default schema.
 func (c *APIClient) ListStorageItems(ctx context.Context, workspaceID string) ([]*StorageItem, error) {
 	var all []*StorageItem
 	for _, listing := range storageItemListings {
-		base := c.baseURL + "/workspaces/" + url.PathEscape(workspaceID) + "/" + listing.path
-		err := c.forEachPage(ctx, base, func(body json.RawMessage) (string, error) {
-			var page storageItemsPage
-			if err := json.Unmarshal(body, &page); err != nil {
-				return "", errors.Wrapf(err, "decoding the %s of workspace %s", listing.path, workspaceID)
+		items, err := c.listTypedStorageItems(ctx, workspaceID, listing.itemType, listing.path)
+		if isBadRequest(err) {
+			var fallbackErr error
+			items, fallbackErr = c.listGenericStorageItems(ctx, workspaceID, listing.itemType)
+			if fallbackErr != nil {
+				return nil, err
 			}
-			for _, v := range page.Value {
-				item := &StorageItem{
-					ID:          v.ID,
-					WorkspaceID: v.WorkspaceID,
-					Type:        listing.itemType,
-					DisplayName: v.DisplayName,
-					Description: v.Description,
-				}
-				if item.WorkspaceID == "" {
-					item.WorkspaceID = workspaceID
-				}
-				switch listing.itemType {
-				case ItemTypeWarehouse:
-					item.SQLEndpointHost = v.Properties.ConnectionString
-				case ItemTypeLakehouse, ItemTypeMirroredDatabase:
-					item.DefaultSchema = v.Properties.DefaultSchema
-					if endpoint := v.Properties.SQLEndpointProperties; endpoint != nil {
-						item.SQLEndpointHost = endpoint.ConnectionString
-						item.SQLEndpointID = endpoint.ID
-						item.SQLEndpointStatus = endpoint.ProvisioningStatus
-					}
-				}
-				all = append(all, item)
-			}
-			return page.ContinuationToken, nil
-		})
+			err = nil
+		}
 		if err != nil {
 			return nil, err
 		}
+		all = append(all, items...)
 	}
 	return all, nil
+}
+
+// isBadRequest is true for an API error with the status 400 Bad Request.
+func isBadRequest(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest
+}
+
+// listTypedStorageItems reads the typed listing of one storage item type.
+func (c *APIClient) listTypedStorageItems(ctx context.Context, workspaceID, itemType, path string) ([]*StorageItem, error) {
+	var items []*StorageItem
+	base := c.baseURL + "/workspaces/" + url.PathEscape(workspaceID) + "/" + path
+	err := c.forEachPage(ctx, base, func(body json.RawMessage) (string, error) {
+		var page storageItemsPage
+		if err := json.Unmarshal(body, &page); err != nil {
+			return "", errors.Wrapf(err, "decoding the %s of workspace %s", path, workspaceID)
+		}
+		for _, v := range page.Value {
+			item := newStorageItem(workspaceID, itemType, v.ID, v.WorkspaceID, v.DisplayName, v.Description)
+			switch itemType {
+			case ItemTypeWarehouse:
+				item.SQLEndpointHost = v.Properties.ConnectionString
+			case ItemTypeLakehouse, ItemTypeMirroredDatabase:
+				item.DefaultSchema = v.Properties.DefaultSchema
+				if endpoint := v.Properties.SQLEndpointProperties; endpoint != nil {
+					item.SQLEndpointHost = endpoint.ConnectionString
+					item.SQLEndpointID = endpoint.ID
+					item.SQLEndpointStatus = endpoint.ProvisioningStatus
+				}
+			}
+			items = append(items, item)
+		}
+		return page.ContinuationToken, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// listGenericStorageItems reads the items of one type from the generic item listing.
+func (c *APIClient) listGenericStorageItems(ctx context.Context, workspaceID, itemType string) ([]*StorageItem, error) {
+	var items []*StorageItem
+	base := c.baseURL + "/workspaces/" + url.PathEscape(workspaceID) + "/items?type=" + url.QueryEscape(itemType)
+	err := c.forEachPage(ctx, base, func(body json.RawMessage) (string, error) {
+		var page storageItemsPage
+		if err := json.Unmarshal(body, &page); err != nil {
+			return "", errors.Wrapf(err, "decoding the %s items of workspace %s", itemType, workspaceID)
+		}
+		for _, v := range page.Value {
+			items = append(items, newStorageItem(workspaceID, itemType, v.ID, v.WorkspaceID, v.DisplayName, v.Description))
+		}
+		return page.ContinuationToken, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func newStorageItem(workspaceID, itemType, id, itemWorkspaceID, displayName, description string) *StorageItem {
+	item := &StorageItem{
+		ID:          id,
+		WorkspaceID: itemWorkspaceID,
+		Type:        itemType,
+		DisplayName: displayName,
+		Description: description,
+	}
+	if item.WorkspaceID == "" {
+		item.WorkspaceID = workspaceID
+	}
+	return item
 }
 
 // Shortcut is a OneLake shortcut of a Lakehouse.
@@ -354,7 +410,11 @@ func (c *APIClient) forEachPage(ctx context.Context, base string, read func(json
 	for {
 		u := base
 		if continuation != "" {
-			u += "?continuationToken=" + url.QueryEscape(continuation)
+			sep := "?"
+			if strings.Contains(base, "?") {
+				sep = "&"
+			}
+			u += sep + "continuationToken=" + url.QueryEscape(continuation)
 		}
 		var body json.RawMessage
 		if err := c.get(ctx, u, &body); err != nil {

@@ -20,7 +20,7 @@ const (
 	// with placeholders while preserving query structure for SQL parsing
 	ObfuscationRedactLiterals ObfuscationMode = 1
 
-	// ObfuscationRemoveQuery indicates the entire SQL query was removed (future feature)
+	// ObfuscationRemoveQuery indicates the entire SQL query was removed
 	ObfuscationRemoveQuery ObfuscationMode = 2
 )
 

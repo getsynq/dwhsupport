@@ -138,6 +138,31 @@ func (s *APIStorageSuite) TestListStorageItemsFailsOnAFailedListing() {
 	s.True(IsPermissionError(err))
 }
 
+// A workspace can have a typed listing that fails with 400 UnknownError on every call,
+// while the generic item listing of the same type works.
+func (s *APIStorageSuite) TestListStorageItemsFallsBackToTheItemListing() {
+	ws := "/workspaces/ws-1/"
+	empty := answer([]byte(`{"value":[]}`))
+	srv, requests := s.server(map[string]http.HandlerFunc{
+		ws + "lakehouses": empty,
+		ws + "warehouses": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"errorCode":"UnknownError","message":"An unexpected error occurred while processing the request"}`))
+		},
+		ws + "items": func(w http.ResponseWriter, r *http.Request) {
+			s.Equal(ItemTypeWarehouse, r.URL.Query().Get("type"))
+			_, _ = w.Write([]byte(`{"value":[{"id":"wh-1","type":"Warehouse","displayName":"WH","workspaceId":"ws-1"}]}`))
+		},
+		ws + "mirroredDatabases": empty,
+		ws + "sqlDatabases":      empty,
+	})
+
+	items, err := NewAPIClientWith(&staticToken{}, srv.URL, nil).ListStorageItems(context.Background(), "ws-1")
+	s.Require().NoError(err)
+	s.Contains(*requests, "GET /workspaces/ws-1/items?type=Warehouse")
+	s.Equal([]*StorageItem{{ID: "wh-1", WorkspaceID: "ws-1", Type: ItemTypeWarehouse, DisplayName: "WH"}}, items)
+}
+
 func (s *APIStorageSuite) TestHasSchemas() {
 	s.True((&StorageItem{Type: ItemTypeWarehouse}).HasSchemas())
 	s.True((&StorageItem{Type: ItemTypeMirroredDatabase}).HasSchemas())
