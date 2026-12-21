@@ -2,6 +2,7 @@ package output
 
 import (
 	"encoding/json"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -32,7 +33,37 @@ func Normalize(v any) (any, error) {
 	if err := json.Unmarshal(jsonBytes, &result); err != nil {
 		return nil, err
 	}
-	return result, nil
+	return timestampsToUTC(result), nil
+}
+
+// timestampsToUTC writes each timestamp in UTC. Warehouses return timestamps in
+// their session time zone, and a timestamp marshals with its offset. A timestamp
+// is a string that has the RFC 3339 form that encoding/json writes for a
+// time.Time.
+func timestampsToUTC(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, item := range val {
+			val[k] = timestampsToUTC(item)
+		}
+		return val
+	case []any:
+		for i, item := range val {
+			val[i] = timestampsToUTC(item)
+		}
+		return val
+	case string:
+		if len(val) < len("2006-01-02T15:04:05Z") || val[4] != '-' || val[10] != 'T' || val[len(val)-1] == 'Z' {
+			return val
+		}
+		t, err := time.Parse(time.RFC3339Nano, val)
+		if err != nil {
+			return val
+		}
+		return t.UTC().Format(time.RFC3339Nano)
+	default:
+		return v
+	}
 }
 
 // NormalizeMap converts a value to map[string]any. Use for single objects.
