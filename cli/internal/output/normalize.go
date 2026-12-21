@@ -2,6 +2,7 @@ package output
 
 import (
 	"encoding/json"
+	"reflect"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -23,7 +24,7 @@ func Normalize(v any) (any, error) {
 	case proto.Message:
 		jsonBytes, err = protoMarshaler.Marshal(msg)
 	default:
-		jsonBytes, err = json.Marshal(v)
+		jsonBytes, err = json.Marshal(timesToUTC(v))
 	}
 	if err != nil {
 		return nil, err
@@ -33,37 +34,7 @@ func Normalize(v any) (any, error) {
 	if err := json.Unmarshal(jsonBytes, &result); err != nil {
 		return nil, err
 	}
-	return timestampsToUTC(result), nil
-}
-
-// timestampsToUTC writes each timestamp in UTC. Warehouses return timestamps in
-// their session time zone, and a timestamp marshals with its offset. A timestamp
-// is a string that has the RFC 3339 form that encoding/json writes for a
-// time.Time.
-func timestampsToUTC(v any) any {
-	switch val := v.(type) {
-	case map[string]any:
-		for k, item := range val {
-			val[k] = timestampsToUTC(item)
-		}
-		return val
-	case []any:
-		for i, item := range val {
-			val[i] = timestampsToUTC(item)
-		}
-		return val
-	case string:
-		if len(val) < len("2006-01-02T15:04:05Z") || val[4] != '-' || val[10] != 'T' || val[len(val)-1] == 'Z' {
-			return val
-		}
-		t, err := time.Parse(time.RFC3339Nano, val)
-		if err != nil {
-			return val
-		}
-		return t.UTC().Format(time.RFC3339Nano)
-	default:
-		return v
-	}
+	return result, nil
 }
 
 // NormalizeMap converts a value to map[string]any. Use for single objects.
@@ -89,4 +60,76 @@ func NormalizeList[T any](items []T) ([]any, error) {
 		result = append(result, m)
 	}
 	return result, nil
+}
+
+// timesToUTC returns a copy of v with each time.Time in UTC. Warehouses return
+// timestamps in their session time zone, and a time.Time marshals with its
+// offset. Only typed time.Time values change: a string that looks like a
+// timestamp is data, such as a text column of dwhctl query, and stays as it is.
+func timesToUTC(v any) any {
+	if v == nil {
+		return nil
+	}
+	return toUTC(reflect.ValueOf(v)).Interface()
+}
+
+var timeType = reflect.TypeOf(time.Time{})
+
+func toUTC(v reflect.Value) reflect.Value {
+	if v.Type() == timeType {
+		return reflect.ValueOf(v.Interface().(time.Time).UTC())
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type().Elem())
+		out.Elem().Set(toUTC(v.Elem()))
+		return out
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type()).Elem()
+		out.Set(toUTC(v.Elem()))
+		return out
+	case reflect.Struct:
+		// The copy keeps the unexported fields. Only the exported fields marshal.
+		out := reflect.New(v.Type()).Elem()
+		out.Set(v)
+		for i := range v.NumField() {
+			if f := out.Field(i); f.CanSet() {
+				f.Set(toUTC(v.Field(i)))
+			}
+		}
+		return out
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := range v.Len() {
+			out.Index(i).Set(toUTC(v.Index(i)))
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(v.Type()).Elem()
+		for i := range v.Len() {
+			out.Index(i).Set(toUTC(v.Index(i)))
+		}
+		return out
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		iter := v.MapRange()
+		for iter.Next() {
+			out.SetMapIndex(iter.Key(), toUTC(iter.Value()))
+		}
+		return out
+	default:
+		return v
+	}
 }
