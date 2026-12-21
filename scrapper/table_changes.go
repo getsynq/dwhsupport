@@ -11,7 +11,7 @@ type TableChangeEvent struct {
 	Timestamp time.Time
 
 	// Database-specific version identifier.
-	// Databricks: Delta version number. BigQuery: job_id. Snowflake: empty (hourly bucket).
+	// Databricks: Delta version number. BigQuery: job_id. Snowflake: empty (an hourly bucket or an access history row).
 	Version string
 
 	// Type of operation: "INSERT", "UPDATE", "DELETE", "MERGE", "COPY", "TRUNCATE", "OTHER"
