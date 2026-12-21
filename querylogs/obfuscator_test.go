@@ -352,3 +352,10 @@ func (s *ObfuscatorSuite) TestObfuscatorWithPreserveNumbersDisabled() {
 		})
 	}
 }
+
+func (s *ObfuscatorSuite) TestObfuscatorRemoveQuery() {
+	obfuscator, err := NewQueryObfuscator(ObfuscationRemoveQuery)
+	s.Require().NoError(err)
+	s.Equal(ObfuscationRemoveQuery, obfuscator.Mode())
+	s.Empty(obfuscator.Obfuscate("SELECT * FROM users WHERE email = 'a@example.com'"))
+}
