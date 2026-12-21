@@ -17,6 +17,7 @@ func TestNormalizeRedshiftOperation(t *testing.T) {
 		{"COPY", "COPY"},
 		{"MERGE", "MERGE"},
 		{"TRUNCATE", "TRUNCATE"},
+		{"CTAS", "OTHER"},
 		{"DDL", "OTHER"},
 		{"UNLOAD", "OTHER"},
 		{"SELECT", "OTHER"},

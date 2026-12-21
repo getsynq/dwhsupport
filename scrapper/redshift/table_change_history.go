@@ -23,7 +23,7 @@ type redshiftChangeRow struct {
 }
 
 // FetchTableChangeHistory returns DML events for the given table from SYS_QUERY_HISTORY,
-// correlated with SYS_QUERY_DETAIL to filter by schema and table name.
+// correlated with the insert and delete steps of SYS_QUERY_DETAIL that write to the table.
 //
 // Row counts are not available from Redshift system tables and will be nil.
 // The Version field is the query_id, which can be used for correlation but not for
@@ -45,6 +45,7 @@ func (e *RedshiftScrapper) FetchTableChangeHistory(
 		tableChangeHistorySQL,
 		from.UTC(),
 		to.UTC(),
+		fqn.DatabaseName,
 		fqn.SchemaName,
 		fqn.ObjectName,
 		limit,
