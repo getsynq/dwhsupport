@@ -88,8 +88,8 @@ type storageItemsPage struct {
 // databases of a workspace. It needs the Viewer role in the workspace. It returns
 // an error if any type cannot be listed, never a part of the listing.
 //
-// If the typed listing of a type fails with an error that is not a permission
-// error, it lists the type with the generic item listing. The API can fail a typed
+// If the typed listing of a type fails with 400 Bad Request, it lists the type with
+// the generic item listing. The API can fail a typed
 // listing with 400 UnknownError on every call while the generic listing works. The
 // generic listing gives no properties, so these items have no SQL analytics endpoint
 // and no default schema.
@@ -97,7 +97,7 @@ func (c *APIClient) ListStorageItems(ctx context.Context, workspaceID string) ([
 	var all []*StorageItem
 	for _, listing := range storageItemListings {
 		items, err := c.listTypedStorageItems(ctx, workspaceID, listing.itemType, listing.path)
-		if err != nil && !IsPermissionError(err) {
+		if isBadRequest(err) {
 			var fallbackErr error
 			items, fallbackErr = c.listGenericStorageItems(ctx, workspaceID, listing.itemType)
 			if fallbackErr != nil {
@@ -111,6 +111,12 @@ func (c *APIClient) ListStorageItems(ctx context.Context, workspaceID string) ([
 		all = append(all, items...)
 	}
 	return all, nil
+}
+
+// isBadRequest is true for an API error with the status 400 Bad Request.
+func isBadRequest(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest
 }
 
 // listTypedStorageItems reads the typed listing of one storage item type.
