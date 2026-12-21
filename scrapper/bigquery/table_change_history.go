@@ -88,7 +88,7 @@ func (e *BigQueryScrapper) buildTableChangeHistorySQL(fqn scrapper.DwhFqn, from,
 	return fmt.Sprintf(`SELECT
     end_time AS timestamp,
     job_id AS version,
-    statement_type AS operation,
+    COALESCE(statement_type, job_type) AS operation,
     dml_statistics.inserted_row_count AS inserted_row_count,
     dml_statistics.updated_row_count AS updated_row_count,
     dml_statistics.deleted_row_count AS deleted_row_count
@@ -96,7 +96,8 @@ FROM `+"`%s`.`region-%s`.INFORMATION_SCHEMA.JOBS"+`
 WHERE destination_table.project_id = %s
   AND destination_table.dataset_id = %s
   AND destination_table.table_id = %s
-  AND statement_type IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE', 'TRUNCATE_TABLE')
+  AND (statement_type IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE', 'TRUNCATE_TABLE', 'CREATE_TABLE_AS_SELECT')
+       OR job_type = 'LOAD')
   AND state = 'DONE'
   AND error_result IS NULL
   AND creation_time BETWEEN '%s' AND '%s'
@@ -125,6 +126,9 @@ func normalizeBigQueryOperation(op string) string {
 		return "MERGE"
 	case "TRUNCATE_TABLE":
 		return "TRUNCATE"
+	case "LOAD":
+		// A load job, as Redshift COPY and Snowflake COPY INTO.
+		return "COPY"
 	default:
 		return "OTHER"
 	}
